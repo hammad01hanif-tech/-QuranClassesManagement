@@ -223,6 +223,23 @@ function normalizeSaudiPhone(phone) {
   return digits ? `966${digits}` : '';
 }
 
+function isAppleMobileDevice() {
+  const ua = navigator.userAgent || '';
+  return /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+function openWhatsAppUrl(whatsappUrl, popupWindow = null) {
+  if (isAppleMobileDevice()) {
+    window.location.assign(whatsappUrl);
+    return true;
+  }
+  if (popupWindow) {
+    popupWindow.location.href = whatsappUrl;
+    return true;
+  }
+  return Boolean(window.open(whatsappUrl, '_blank'));
+}
+
 async function openTeacherAlertWhatsApp(record, popupWindow = null, statusTarget = setTeacherAlertStatus) {
   let teacherPhone = typeof window.getTeacherPhone === 'function'
     ? await window.getTeacherPhone(record.teacherId)
@@ -238,9 +255,7 @@ async function openTeacherAlertWhatsApp(record, popupWindow = null, statusTarget
   }
 
   const whatsappUrl = `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(record.messageContent)}`;
-  const opened = popupWindow
-    ? (popupWindow.location.href = whatsappUrl, true)
-    : Boolean(window.open(whatsappUrl, '_blank'));
+  const opened = openWhatsAppUrl(whatsappUrl, popupWindow);
   statusTarget(
     opened ? 'تم فتح واتساب برسالة التنبيه.' : 'تعذر فتح واتساب. تحقق من سماح المتصفح بالنوافذ المنبثقة.',
     opened ? 'success' : 'error'
@@ -712,7 +727,7 @@ async function createTeacherAlert() {
   button.dataset.loading = 'true';
   updateTeacherAlertButton();
   setTeacherAlertStatus('جاري تسجيل التنبيه...', 'loading');
-  const whatsappWindow = window.open('about:blank', '_blank');
+  const whatsappWindow = isAppleMobileDevice() ? null : window.open('about:blank', '_blank');
   const hijriDate = getHijriDate();
   const messageContent = buildTeacherAlertMessage(teacher.teacherName, type, hijriDate);
   const classIds = teacher.classes.map(classRecord => classRecord.classId);
@@ -750,9 +765,7 @@ async function createTeacherAlert() {
     }
 
     const whatsappUrl = `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(messageContent)}`;
-    const whatsappOpened = whatsappWindow
-      ? (whatsappWindow.location.href = whatsappUrl, true)
-      : Boolean(window.open(whatsappUrl, '_blank'));
+    const whatsappOpened = openWhatsAppUrl(whatsappUrl, whatsappWindow);
     setTeacherAlertStatus(
       whatsappOpened ? 'تم تسجيل التنبيه وفتح واتساب للمعلم.' : 'تم حفظ التنبيه، لكن المتصفح منع فتح واتساب. اسمح بالنوافذ المنبثقة ثم أعد المحاولة.',
       whatsappOpened ? 'success' : 'error'
