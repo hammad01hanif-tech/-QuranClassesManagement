@@ -461,6 +461,7 @@ window.loginTeacher = async function() {
     'FSL01': 'fsl50',
     'ABM01': 'abm35',
     'HMD01': 'hmd0104',
+    'IDR01': 'idr123',
     // JWD01 (عبدالرحمن جاويد) - منقطع، لا يحتاج رقم سري
     // باقي الأعضاء - رقم سري افتراضي
     'default': 't12345'
