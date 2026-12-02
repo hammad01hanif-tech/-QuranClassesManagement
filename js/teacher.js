@@ -10429,16 +10429,11 @@ async function loadAttendanceData(year, month, overrideStaffId = null) {
       
       // Get prayer times for this specific day
       const prayerTimes = await getPrayerTimesLocal(date);
-      const asrTime = prayerTimes?.asr;
-      const ishaTime = prayerTimes?.isha;
-      
       // Calculate shift times based on settings
       let shiftStart = '—';
       let shiftEnd = '—';
-      if (asrTime && ishaTime) {
-        shiftStart = await calculateShiftStart(asrTime, teacherId);
-        shiftEnd = await calculateShiftEnd(ishaTime, teacherId);
-      }
+      shiftStart = await calculateShiftStart(prayerTimes, teacherId, date);
+      shiftEnd = await calculateShiftEnd(prayerTimes, teacherId, date);
       
       // Build record based on status
       if (!record) {
@@ -11118,9 +11113,10 @@ async function loadTeacherAttendanceSection(container) {
   // Calculate shift times based on staff settings
   let shiftStartTime = '--:--';
   let shiftEndTime = '--:--';
-  if (prayerTimes && teacherId) {
-    shiftStartTime = await calculateShiftStart(prayerTimes.asr, teacherId);
-    shiftEndTime = await calculateShiftEnd(prayerTimes.isha, teacherId);
+  if (teacherId) {
+    const todayKey = getLocalDateKey(today);
+    shiftStartTime = await calculateShiftStart(prayerTimes, teacherId, todayKey);
+    shiftEndTime = await calculateShiftEnd(prayerTimes, teacherId, todayKey);
   }
   
   container.innerHTML = `
@@ -11225,33 +11221,58 @@ async function loadTeacherAttendanceSection(container) {
 }
 
 // Calculate shift start time (dynamic based on staff settings)
-async function calculateShiftStart(asrTime, staffId) {
-  if (!asrTime) return '--:--';
-  
-  // Get staff settings
-  const settings = await getStaffSettings(staffId);
-  const minutesAfterAsr = settings.workSchedule?.minutesAfterAsr || 15;
-  
-  const [hours, minutes] = asrTime.split(':').map(Number);
-  const date = new Date();
-  date.setHours(hours, minutes + minutesAfterAsr, 0, 0);
-  
-  return date.toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit', hour12: true });
+function getLocalDateKey(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
-// Calculate shift end time (dynamic based on staff settings)
-async function calculateShiftEnd(ishaTime, staffId) {
-  if (!ishaTime) return '--:--';
-  
-  // Get staff settings
+function getConfiguredShiftDate(dateString, settings, shiftType, prayerTimes) {
+  const schedule = settings.workSchedule || {};
+  const isStart = shiftType === 'start';
+  const mode = isStart ? schedule.startTimeMode : schedule.endTimeMode;
+  const fixedTime = isStart ? schedule.fixedStartTime : schedule.fixedEndTime;
+  const baseDate = new Date(`${dateString}T00:00:00`);
+
+  if (mode === 'fixed' && fixedTime) {
+    const match = fixedTime.match(/^(\d{2}):(\d{2})$/);
+    if (!match) return null;
+    baseDate.setHours(Number(match[1]), Number(match[2]), 0, 0);
+    return baseDate;
+  }
+
+  const prayerName = isStart ? 'asr' : (schedule.endPrayer === 'maghrib' ? 'maghrib' : 'isha');
+  const prayerTime = prayerTimes?.[prayerName];
+  if (!prayerTime) return null;
+
+  const offsetValue = isStart
+    ? schedule.minutesAfterAsr
+    : (prayerName === 'maghrib' ? schedule.minutesAfterMaghrib : schedule.minutesAfterIsha);
+  const parsedOffset = Number(offsetValue);
+  const defaultOffset = isStart ? 15 : 5;
+  const offsetMinutes = offsetValue !== undefined && offsetValue !== null && Number.isFinite(parsedOffset)
+    ? parsedOffset
+    : defaultOffset;
+  const [hours, minutes] = prayerTime.split(':').map(Number);
+  baseDate.setHours(hours, minutes + offsetMinutes, 0, 0);
+  return baseDate;
+}
+
+function formatConfiguredShiftTime(date) {
+  return date
+    ? date.toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit', hour12: true })
+    : '--:--';
+}
+
+async function calculateShiftStart(prayerTimes, staffId, dateString) {
   const settings = await getStaffSettings(staffId);
-  const minutesAfterIsha = settings.workSchedule?.minutesAfterIsha || 5;
-  
-  const [hours, minutes] = ishaTime.split(':').map(Number);
-  const date = new Date();
-  date.setHours(hours, minutes + minutesAfterIsha, 0, 0);
-  
-  return date.toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit', hour12: true });
+  return formatConfiguredShiftTime(getConfiguredShiftDate(dateString, settings, 'start', prayerTimes));
+}
+
+async function calculateShiftEnd(prayerTimes, staffId, dateString) {
+  const settings = await getStaffSettings(staffId);
+  return formatConfiguredShiftTime(getConfiguredShiftDate(dateString, settings, 'end', prayerTimes));
 }
 
 // Get teacher attendance status for today
@@ -12670,31 +12691,20 @@ window.saveEditedAttendance = async function(staffId, date) {
       
       // جلب مواقيت الصلاة لهذا اليوم
       const prayerTimes = await getPrayerTimesLocal(date);
+      const workStartTime = getConfiguredShiftDate(date, settings, 'start', prayerTimes);
+      const workEndTime = getConfiguredShiftDate(date, settings, 'end', prayerTimes);
       
-      if (prayerTimes && prayerTimes.asr && prayerTimes.isha) {
-        // ✅ حساب أوقات بداية ونهاية الدوام باستخدام نفس التاريخ المحدد
-        const minutesAfterAsr = settings.workSchedule?.minutesAfterAsr || 35;
-        const minutesAfterIsha = settings.workSchedule?.minutesAfterIsha || 0;
-        
-        // تحويل وقت العصر إلى Date object بنفس التاريخ
-        const [asrHour, asrMin] = prayerTimes.asr.split(':').map(Number);
-        const workStartTime = new Date(date + 'T00:00:00');
-        workStartTime.setHours(asrHour, asrMin + minutesAfterAsr, 0, 0);
-        
-        // تحويل وقت العشاء إلى Date object بنفس التاريخ
-        const [ishaHour, ishaMin] = prayerTimes.isha.split(':').map(Number);
-        const workEndTime = new Date(date + 'T00:00:00');
-        workEndTime.setHours(ishaHour, ishaMin + minutesAfterIsha, 0, 0);
+      if (workStartTime || workEndTime) {
         
         console.log('🕰️ Work times for', date);
-        console.log('   Asr:', prayerTimes.asr);
+        console.log('   Prayer times:', prayerTimes);
         console.log('   Work start:', workStartTime);
         console.log('   Check in:', checkInDate);
         console.log('   Work end:', workEndTime);
         console.log('   Check out:', checkOutDate);
         
         // حساب خصمية التأخير
-        if (checkInDate > workStartTime) {
+        if (workStartTime && checkInDate > workStartTime) {
           lateMinutes = Math.floor((checkInDate - workStartTime) / (1000 * 60));
           
           const latePenalty = settings.penalties?.latePenalty || {
@@ -12724,7 +12734,7 @@ window.saveEditedAttendance = async function(staffId, date) {
         console.log('💰 Late penalty:', lateDeduction, 'SAR (', lateMinutes, 'minutes late)');
         
         // حساب خصمية الخروج المبكر
-        if (checkOutDate < workEndTime) {
+        if (workEndTime && checkOutDate < workEndTime) {
           earlyMinutes = Math.floor((workEndTime - checkOutDate) / (1000 * 60));
           
           const earlyLeavePenalty = settings.penalties?.earlyLeavePenalty || {

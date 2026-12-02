@@ -11312,6 +11312,26 @@ details[open] > summary {
   padding: 24px;
 }
 
+.schedule-setting-block {
+  padding: 18px;
+  margin-bottom: 16px;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+}
+
+.schedule-setting-block:last-of-type {
+  margin-bottom: 0;
+}
+
+.schedule-dependent-fields[hidden] {
+  display: none !important;
+}
+
+.schedule-dependent-fields + .schedule-dependent-fields {
+  margin-top: 16px;
+}
+
 .section-header-icon {
   display: flex;
   align-items: center;

@@ -15022,30 +15022,59 @@ window.openStaffSettingsModal = async function(staffId) {
                 <h4 class="section-title">أوقات الدوام</h4>
               </div>
               
-              <div class="form-group-row">
+              <div class="schedule-setting-block">
                 <div class="form-group">
-                  <label class="form-label">
-                    <span class="label-icon">🕌</span>
-                    <span class="label-text">بداية الدوام</span>
-                  </label>
+                  <label class="form-label" for="shiftStartMode">بداية الدوام</label>
+                  <select id="shiftStartMode" class="form-input" onchange="toggleStaffScheduleFields()">
+                    <option value="asr_offset" ${settings.workSchedule?.startTimeMode !== 'fixed' ? 'selected' : ''}>بعد صلاة العصر</option>
+                    <option value="fixed" ${settings.workSchedule?.startTimeMode === 'fixed' ? 'selected' : ''}>وقت ثابت</option>
+                  </select>
+                </div>
+                <div id="shiftStartPrayerFields" class="schedule-dependent-fields">
+                  <label class="form-label" for="minutesAfterAsr">وقت البداية بعد العصر</label>
                   <div class="input-with-suffix">
-                    <input type="number" id="minutesAfterAsr" class="form-input" value="${settings.workSchedule?.minutesAfterAsr || 15}" min="0" max="120" required>
+                    <input type="number" id="minutesAfterAsr" class="form-input" value="${settings.workSchedule?.minutesAfterAsr ?? 15}" min="0" max="120">
                     <span class="input-suffix">دقيقة بعد العصر</span>
                   </div>
                 </div>
-                
-                <div class="form-group">
-                  <label class="form-label">
-                    <span class="label-icon">🌙</span>
-                    <span class="label-text">نهاية الدوام</span>
-                  </label>
-                  <div class="input-with-suffix">
-                    <input type="number" id="minutesAfterIsha" class="form-input" value="${settings.workSchedule?.minutesAfterIsha || 5}" min="0" max="120" required>
-                    <span class="input-suffix">دقيقة بعد العشاء</span>
-                  </div>
+                <div id="shiftStartFixedFields" class="schedule-dependent-fields">
+                  <label class="form-label" for="fixedStartTime">وقت بداية الدوام الثابت</label>
+                  <input type="time" id="fixedStartTime" class="form-input" value="${settings.workSchedule?.fixedStartTime || ''}">
                 </div>
               </div>
-              <p class="input-hint">💡 يتم حساب مواعيد الدوام تلقائياً حسب مواقيت الصلاة</p>
+
+              <div class="schedule-setting-block">
+                <div class="form-group">
+                  <label class="form-label" for="shiftEndMode">نهاية الدوام</label>
+                  <select id="shiftEndMode" class="form-input" onchange="toggleStaffScheduleFields()">
+                    <option value="prayer_offset" ${settings.workSchedule?.endTimeMode !== 'fixed' ? 'selected' : ''}>بالارتباط مع الصلاة</option>
+                    <option value="fixed" ${settings.workSchedule?.endTimeMode === 'fixed' ? 'selected' : ''}>وقت ثابت</option>
+                  </select>
+                </div>
+                <div id="shiftEndPrayerFields" class="schedule-dependent-fields">
+                  <div class="form-group">
+                    <label class="form-label" for="endPrayer">الصلاة المرتبط بها الانصراف</label>
+                    <select id="endPrayer" class="form-input" onchange="switchStaffEndPrayer()">
+                      <option value="isha" ${settings.workSchedule?.endPrayer !== 'maghrib' ? 'selected' : ''}>العشاء (الافتراضي)</option>
+                      <option value="maghrib" ${settings.workSchedule?.endPrayer === 'maghrib' ? 'selected' : ''}>المغرب</option>
+                    </select>
+                  </div>
+                  <label class="form-label" for="minutesAfterEndPrayer">وقت الانصراف بعد الصلاة المحددة</label>
+                  <div class="input-with-suffix">
+                    <input type="number" id="minutesAfterEndPrayer" class="form-input"
+                      value="${settings.workSchedule?.endPrayer === 'maghrib' ? (settings.workSchedule?.minutesAfterMaghrib ?? 5) : (settings.workSchedule?.minutesAfterIsha ?? 5)}"
+                      data-isha-minutes="${settings.workSchedule?.minutesAfterIsha ?? 5}"
+                      data-maghrib-minutes="${settings.workSchedule?.minutesAfterMaghrib ?? 5}"
+                      min="0" max="120">
+                    <span class="input-suffix">دقيقة بعد الصلاة</span>
+                  </div>
+                </div>
+                <div id="shiftEndFixedFields" class="schedule-dependent-fields">
+                  <label class="form-label" for="fixedEndTime">وقت نهاية الدوام الثابت</label>
+                  <input type="time" id="fixedEndTime" class="form-input" value="${settings.workSchedule?.fixedEndTime || ''}">
+                </div>
+              </div>
+              <p class="input-hint">يُستخدم وقت البداية والنهاية المحددان لحساب التأخير والخروج المبكر.</p>
             </div>
             
             <!-- القسم 3: خصمية التأخير -->
@@ -15379,6 +15408,7 @@ window.openStaffSettingsModal = async function(staffId) {
     
     document.body.appendChild(modal);
     setTimeout(() => modal.classList.add('show'), 10);
+    window.toggleStaffScheduleFields();
     
     // Update absence deduction preview when salary changes
     const salaryInput = document.getElementById('monthlySalary');
@@ -15392,6 +15422,48 @@ window.openStaffSettingsModal = async function(staffId) {
     console.error('Error opening staff settings modal:', error);
     alert('حدث خطأ في فتح الإعدادات: ' + error.message);
   }
+};
+
+window.toggleStaffScheduleFields = function() {
+  const startMode = document.getElementById('shiftStartMode')?.value;
+  const endMode = document.getElementById('shiftEndMode')?.value;
+  const startPrayerFields = document.getElementById('shiftStartPrayerFields');
+  const startFixedFields = document.getElementById('shiftStartFixedFields');
+  const endPrayerFields = document.getElementById('shiftEndPrayerFields');
+  const endFixedFields = document.getElementById('shiftEndFixedFields');
+  const minutesAfterAsr = document.getElementById('minutesAfterAsr');
+  const fixedStartTime = document.getElementById('fixedStartTime');
+  const minutesAfterEndPrayer = document.getElementById('minutesAfterEndPrayer');
+  const fixedEndTime = document.getElementById('fixedEndTime');
+
+  if (!startPrayerFields || !startFixedFields || !endPrayerFields || !endFixedFields) return;
+
+  const fixedStart = startMode === 'fixed';
+  const fixedEnd = endMode === 'fixed';
+  startPrayerFields.hidden = fixedStart;
+  startFixedFields.hidden = !fixedStart;
+  endPrayerFields.hidden = fixedEnd;
+  endFixedFields.hidden = !fixedEnd;
+  minutesAfterAsr.disabled = fixedStart;
+  fixedStartTime.disabled = !fixedStart;
+  minutesAfterEndPrayer.disabled = fixedEnd;
+  fixedEndTime.disabled = !fixedEnd;
+  minutesAfterAsr.required = !fixedStart;
+  minutesAfterEndPrayer.required = !fixedEnd;
+  fixedStartTime.required = fixedStart;
+  fixedEndTime.required = fixedEnd;
+};
+
+window.switchStaffEndPrayer = function() {
+  const prayerSelect = document.getElementById('endPrayer');
+  const offsetInput = document.getElementById('minutesAfterEndPrayer');
+  if (!prayerSelect || !offsetInput) return;
+
+  offsetInput.dataset[prayerSelect.value === 'maghrib' ? 'ishaMinutes' : 'maghribMinutes'] = offsetInput.value;
+  const nextValue = prayerSelect.value === 'maghrib'
+    ? offsetInput.dataset.maghribMinutes
+    : offsetInput.dataset.ishaMinutes;
+  offsetInput.value = nextValue ?? '5';
 };
 
 /**
@@ -15691,11 +15763,19 @@ window.saveStaffSettings = async function(staffId, staffName) {
         currency: 'SAR'
       },
       workSchedule: {
-        minutesAfterAsr: parseInt(document.getElementById('minutesAfterAsr').value) || 15,
-        minutesAfterIsha: parseInt(document.getElementById('minutesAfterIsha').value) || 5,
+        startTimeMode: document.getElementById('shiftStartMode').value,
+        minutesAfterAsr: Number(document.getElementById('minutesAfterAsr').value),
+        fixedStartTime: document.getElementById('fixedStartTime').value || null,
+        endTimeMode: document.getElementById('shiftEndMode').value,
+        endPrayer: document.getElementById('endPrayer').value,
+        minutesAfterIsha: document.getElementById('endPrayer').value === 'isha'
+          ? Number(document.getElementById('minutesAfterEndPrayer').value)
+          : Number(document.getElementById('minutesAfterEndPrayer').dataset.ishaMinutes),
+        minutesAfterMaghrib: document.getElementById('endPrayer').value === 'maghrib'
+          ? Number(document.getElementById('minutesAfterEndPrayer').value)
+          : Number(document.getElementById('minutesAfterEndPrayer').dataset.maghribMinutes),
+        fixedEndTime: document.getElementById('fixedEndTime').value || null,
         followsPrayerTimes: true,
-        fixedStartTime: null,
-        fixedEndTime: null,
         gracePeriod: 0
       },
       penalties: {
@@ -15800,8 +15880,12 @@ function getDefaultStaffSettings() {
     workSchedule: {
       minutesAfterAsr: 15,
       minutesAfterIsha: 5,
-      followsPrayerTimes: true,
+      minutesAfterMaghrib: 5,
+      startTimeMode: 'asr_offset',
       fixedStartTime: null,
+      endTimeMode: 'prayer_offset',
+      endPrayer: 'isha',
+      followsPrayerTimes: true,
       fixedEndTime: null,
       gracePeriod: 0
     },
