@@ -12,6 +12,7 @@ import {
   limit,
   setDoc,
   updateDoc,
+  writeBatch,
   deleteDoc,
   deleteField,
   serverTimestamp,
@@ -50,11 +51,20 @@ const firestoreCache = {
     }
     return this.data[key];
   },
+
+  delete(key) {
+    delete this.data[key];
+    delete this.timestamps[key];
+  },
   
   clear() {
     this.data = {};
     this.timestamps = {};
   }
+};
+
+window.clearStaffSettingsCache = function(staffId) {
+  firestoreCache.delete(`staffSettings_${staffId}`);
 };
 
 // DOM Elements
@@ -163,6 +173,36 @@ async function getStaffSettings(staffId) {
   }
 }
 
+function getShiftSalary(settings, shiftId) {
+  const salary = settings.salary;
+  const legacySalary = typeof salary === 'number'
+    ? salary
+    : Number(salary?.monthlySalary) || 3000;
+  const configuredSalary = salary?.shiftSalaries?.[shiftId];
+  if (configuredSalary !== undefined && configuredSalary !== null && Number.isFinite(Number(configuredSalary))) {
+    return Number(configuredSalary);
+  }
+
+  if (settings.workSchedule?.shiftMode === 'dual') {
+    return shiftId === 'asr' ? legacySalary : 0;
+  }
+  if (settings.workSchedule?.shiftMode === 'morning') {
+    return shiftId === 'morning' ? legacySalary : 0;
+  }
+  return legacySalary;
+}
+
+function getConfiguredBaseSalary(settings) {
+  if (settings.workSchedule?.shiftMode === 'dual') {
+    return getShiftSalary(settings, 'morning') + getShiftSalary(settings, 'asr');
+  }
+  if (settings.workSchedule?.shiftMode === 'morning') {
+    return getShiftSalary(settings, 'morning');
+  }
+  const salary = settings.salary;
+  return typeof salary === 'number' ? salary : Number(salary?.monthlySalary) || 3000;
+}
+
 // ============================================
 // Get Teacher Incentives for a Specific Month
 // ============================================
@@ -260,7 +300,15 @@ async function getTeacherIncentivesForMonth(teacherId, year, month) {
 // ============================================
 // Get Monthly Penalties (Deductions)
 // ============================================
-async function getMonthlyPenalties(teacherId, year, month) {
+function getPenaltyEntriesForAttendance(data, shiftMode = 'legacy') {
+  if (!data.shifts || typeof data.shifts !== 'object') {
+    const hasLegacyAttendance = data.checkInTime || data.checkOutTime || data.status === 'present' || data.status === 'absent' || data.isAnnualVacation;
+    return shiftMode === 'dual' && hasLegacyAttendance ? [{ ...data, shiftId: 'asr' }] : [data];
+  }
+  return Object.entries(data.shifts).map(([shiftId, shift]) => ({ ...shift, shiftId }));
+}
+
+async function getMonthlyPenalties(teacherId, year, month, shiftMode = 'legacy') {
   try {
     const monthStr = `${year}-${String(month).padStart(2, '0')}`;
     console.log('💰 Fetching penalties for teacher:', teacherId, 'Month:', monthStr);
@@ -287,48 +335,46 @@ async function getMonthlyPenalties(teacherId, year, month) {
     let earlyLeavePenalties = 0;
     let absentCount = 0;
     let absentPenalties = 0;
+    const byShift = {
+      morning: { late: 0, earlyLeave: 0, absence: 0, total: 0 },
+      asr: { late: 0, earlyLeave: 0, absence: 0, total: 0 }
+    };
     
     const details = [];
+
+    const addPenalty = (entry, date, type, amount) => {
+      if (entry.shiftId && byShift[entry.shiftId]) {
+        const key = type === 'late' ? 'late' : type === 'earlyLeave' ? 'earlyLeave' : 'absence';
+        byShift[entry.shiftId][key] += amount;
+        byShift[entry.shiftId].total += amount;
+      }
+      details.push({ date, type, amount, ...(entry.shiftId ? { shiftId: entry.shiftId } : {}) });
+    };
     
     docSnapshots.forEach((docSnap) => {
       if (!docSnap || !docSnap.exists()) return;
       const data = docSnap.data();
-      
-      // ✅ Late penalties (exclude pardoned)
-      if (data.lateDeduction && data.lateDeduction > 0 && data.lateApprovalStatus !== 'pardoned') {
-        lateCount++;
-        latePenalties += data.lateDeduction;
-        totalPenalties += data.lateDeduction;
-        details.push({
-          date: data.date,
-          type: 'late',
-          amount: data.lateDeduction
-        });
-      }
-      
-      // ✅ Early leave penalties (exclude pardoned)
-      if (data.earlyLeaveDeduction && data.earlyLeaveDeduction > 0 && data.earlyLeaveApprovalStatus !== 'pardoned') {
-        earlyLeaveCount++;
-        earlyLeavePenalties += data.earlyLeaveDeduction;
-        totalPenalties += data.earlyLeaveDeduction;
-        details.push({
-          date: data.date,
-          type: 'earlyLeave',
-          amount: data.earlyLeaveDeduction
-        });
-      }
-      
-      // ✅ Absence penalties (exclude pardoned and annual vacations)
-      if (data.absenceDeduction && data.absenceDeduction > 0 && !data.isAnnualVacation && data.absenceApprovalStatus !== 'pardoned') {
-        absentCount++;
-        absentPenalties += data.absenceDeduction;
-        totalPenalties += data.absenceDeduction;
-        details.push({
-          date: data.date,
-          type: 'absent',
-          amount: data.absenceDeduction
-        });
-      }
+      getPenaltyEntriesForAttendance(data, shiftMode).forEach(entry => {
+        if (entry.lateDeduction > 0 && entry.lateApprovalStatus !== 'pardoned') {
+          lateCount++;
+          latePenalties += entry.lateDeduction;
+          totalPenalties += entry.lateDeduction;
+          addPenalty(entry, data.date, 'late', entry.lateDeduction);
+        }
+        if (entry.earlyLeaveDeduction > 0 && entry.earlyLeaveApprovalStatus !== 'pardoned') {
+          earlyLeaveCount++;
+          earlyLeavePenalties += entry.earlyLeaveDeduction;
+          totalPenalties += entry.earlyLeaveDeduction;
+          addPenalty(entry, data.date, 'earlyLeave', entry.earlyLeaveDeduction);
+        }
+        const isAnnualVacation = entry.isAnnualVacation || entry.status === 'annual-vacation';
+        if (entry.absenceDeduction > 0 && !isAnnualVacation && entry.absenceApprovalStatus !== 'pardoned') {
+          absentCount++;
+          absentPenalties += entry.absenceDeduction;
+          totalPenalties += entry.absenceDeduction;
+          addPenalty(entry, data.date, 'absent', entry.absenceDeduction);
+        }
+      });
     });
     
     console.log('✅ Penalties loaded:', {
@@ -343,6 +389,8 @@ async function getMonthlyPenalties(teacherId, year, month) {
       late: { count: lateCount, total: latePenalties },
       earlyLeave: { count: earlyLeaveCount, total: earlyLeavePenalties },
       absent: { count: absentCount, total: absentPenalties },
+      byShift,
+      shiftMode,
       details: details
     };
   } catch (error) {
@@ -352,6 +400,11 @@ async function getMonthlyPenalties(teacherId, year, month) {
       late: { count: 0, total: 0 },
       earlyLeave: { count: 0, total: 0 },
       absent: { count: 0, total: 0 },
+      shiftMode,
+      byShift: {
+        morning: { late: 0, earlyLeave: 0, absence: 0, total: 0 },
+        asr: { late: 0, earlyLeave: 0, absence: 0, total: 0 }
+      },
       details: []
     };
   }
@@ -360,8 +413,10 @@ async function getMonthlyPenalties(teacherId, year, month) {
 // ============================================
 // Setup real-time listener for penalties
 // ============================================
-function setupPenaltiesListener(teacherId) {
+async function setupPenaltiesListener(teacherId) {
   console.log('👂 Setting up penalties listener for:', teacherId);
+  const settings = await getStaffSettings(teacherId);
+  const shiftMode = settings.workSchedule?.shiftMode || 'legacy';
   
   // ✅ إيقاف الـ listener القديم إذا كان موجود قبل إنشاء واحد جديد
   if (typeof unsubscribePenalties === 'function') {
@@ -399,6 +454,10 @@ function setupPenaltiesListener(teacherId) {
     let earlyLeavePenalties = 0;
     let absentCount = 0;
     let absentPenalties = 0;
+    const byShift = {
+      morning: { late: 0, earlyLeave: 0, absence: 0, total: 0 },
+      asr: { late: 0, earlyLeave: 0, absence: 0, total: 0 }
+    };
     
     snapshot.forEach((docSnap) => {
       const data = docSnap.data();
@@ -406,33 +465,45 @@ function setupPenaltiesListener(teacherId) {
       // ✅ تحقق من أن السجل يخص هذا المعلم (لأن __name__ query قد تُرجع سجلات أخرى)
       if (data.teacherId !== teacherId) return;
       
-      // ✅ Late penalties (exclude pardoned)
-      if (data.lateDeduction && data.lateDeduction > 0 && data.lateApprovalStatus !== 'pardoned') {
-        lateCount++;
-        latePenalties += data.lateDeduction;
-        totalPenalties += data.lateDeduction;
-      }
-      
-      // ✅ Early leave penalties (exclude pardoned)
-      if (data.earlyLeaveDeduction && data.earlyLeaveDeduction > 0 && data.earlyLeaveApprovalStatus !== 'pardoned') {
-        earlyLeaveCount++;
-        earlyLeavePenalties += data.earlyLeaveDeduction;
-        totalPenalties += data.earlyLeaveDeduction;
-      }
-      
-      // ✅ Absence penalties (exclude pardoned and annual vacation)
-      if (data.absenceDeduction && data.absenceDeduction > 0 && !data.isAnnualVacation && data.absenceApprovalStatus !== 'pardoned') {
-        absentCount++;
-        absentPenalties += data.absenceDeduction;
-        totalPenalties += data.absenceDeduction;
-      }
+      getPenaltyEntriesForAttendance(data, shiftMode).forEach(entry => {
+        if (entry.lateDeduction > 0 && entry.lateApprovalStatus !== 'pardoned') {
+          lateCount++;
+          latePenalties += entry.lateDeduction;
+          totalPenalties += entry.lateDeduction;
+          if (entry.shiftId && byShift[entry.shiftId]) {
+            byShift[entry.shiftId].late += entry.lateDeduction;
+            byShift[entry.shiftId].total += entry.lateDeduction;
+          }
+        }
+        if (entry.earlyLeaveDeduction > 0 && entry.earlyLeaveApprovalStatus !== 'pardoned') {
+          earlyLeaveCount++;
+          earlyLeavePenalties += entry.earlyLeaveDeduction;
+          totalPenalties += entry.earlyLeaveDeduction;
+          if (entry.shiftId && byShift[entry.shiftId]) {
+            byShift[entry.shiftId].earlyLeave += entry.earlyLeaveDeduction;
+            byShift[entry.shiftId].total += entry.earlyLeaveDeduction;
+          }
+        }
+        const isAnnualVacation = entry.isAnnualVacation || entry.status === 'annual-vacation';
+        if (entry.absenceDeduction > 0 && !isAnnualVacation && entry.absenceApprovalStatus !== 'pardoned') {
+          absentCount++;
+          absentPenalties += entry.absenceDeduction;
+          totalPenalties += entry.absenceDeduction;
+          if (entry.shiftId && byShift[entry.shiftId]) {
+            byShift[entry.shiftId].absence += entry.absenceDeduction;
+            byShift[entry.shiftId].total += entry.absenceDeduction;
+          }
+        }
+      });
     });
     
     const penaltiesData = {
       total: totalPenalties,
       late: { count: lateCount, total: latePenalties },
       earlyLeave: { count: earlyLeaveCount, total: earlyLeavePenalties },
-      absent: { count: absentCount, total: absentPenalties }
+      absent: { count: absentCount, total: absentPenalties },
+      byShift,
+      shiftMode
     };
     
     console.log('✅ Penalties recalculated:', penaltiesData);
@@ -513,6 +584,21 @@ function updatePenaltiesCard(penaltiesData) {
     // Update data-value attribute for reference
     expectedAmountElement.setAttribute('data-value', expectedSalary);
   }
+
+  document.querySelectorAll('.shift-salary-summary-card').forEach(card => {
+    const shiftId = card.dataset.shiftSalary;
+    const shiftSalary = Number(card.dataset.baseSalary) || 0;
+    const shiftDeductions = Number(penaltiesData.byShift?.[shiftId]?.total) || 0;
+    const deductionsElement = card.querySelector('.shift-salary-deductions');
+    const expectedElement = card.querySelector('.shift-salary-expected');
+    if (deductionsElement) deductionsElement.textContent = `${shiftDeductions.toLocaleString('ar-SA')} ريال`;
+    if (expectedElement) {
+      const expected = shiftSalary - shiftDeductions;
+      const visible = expectedElement.querySelector('.salary-visible');
+      if (visible) visible.textContent = `${expected.toLocaleString('ar-SA')} ريال`;
+      expectedElement.dataset.value = expected;
+    }
+  });
   
   console.log('✅ Penalties card updated successfully with', penaltiesData.total, 'SAR');
 }
@@ -9521,20 +9607,13 @@ async function loadTeacherHomeSection(container, renderId = teacherSectionRender
   const teacherId = sessionStorage.getItem('loggedInTeacher');
   let baseSalary = 3000; // Default salary
   let deductionPerDay = 100; // Default deduction per absent day
+  let staffSettings = { workSchedule: { shiftMode: 'legacy' } };
   
   // Fetch actual salary from staffSettings
   try {
-    const settings = await getStaffSettings(teacherId);
-    console.log('📊 Settings loaded for teacher home:', settings);
-    
-    // Access salary correctly - it's stored as an object with monthlySalary property
-    if (settings.salary && typeof settings.salary === 'object') {
-      baseSalary = settings.salary.monthlySalary || 3000;
-    } else if (typeof settings.salary === 'number') {
-      baseSalary = settings.salary;
-    } else {
-      baseSalary = 3000;
-    }
+    staffSettings = await getStaffSettings(teacherId);
+    console.log('📊 Settings loaded for teacher home:', staffSettings);
+    baseSalary = getConfiguredBaseSalary(staffSettings);
     
     console.log('💰 Base salary:', baseSalary);
     deductionPerDay = Math.round(baseSalary / 30); // Calculate daily deduction
@@ -9569,11 +9648,16 @@ async function loadTeacherHomeSection(container, renderId = teacherSectionRender
     late: { count: 0, total: 0 },
     earlyLeave: { count: 0, total: 0 },
     absent: { count: 0, total: 0 },
+    byShift: {
+      morning: { late: 0, earlyLeave: 0, absence: 0, total: 0 },
+      asr: { late: 0, earlyLeave: 0, absence: 0, total: 0 }
+    },
+    shiftMode: staffSettings.workSchedule?.shiftMode || 'legacy',
     details: []
   };
   
   try {
-    penaltiesData = await getMonthlyPenalties(teacherId, currentYear, currentMonth);
+    penaltiesData = await getMonthlyPenalties(teacherId, currentYear, currentMonth, staffSettings.workSchedule?.shiftMode);
     console.log('💰 Penalties data loaded:', penaltiesData);
   } catch (error) {
     console.error('Error fetching penalties:', error);
@@ -9588,6 +9672,20 @@ async function loadTeacherHomeSection(container, renderId = teacherSectionRender
     'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'
   ];
   const currentMonthName = monthNames[currentMonth - 1];
+  const dualShiftMode = staffSettings.workSchedule?.shiftMode === 'dual';
+  const shiftSalaryBreakdownHTML = dualShiftMode ? ['morning', 'asr'].map(shiftId => {
+    const label = shiftId === 'morning' ? 'الصباح' : 'العصر';
+    const salary = getShiftSalary(staffSettings, shiftId);
+    const deduction = Number(penaltiesData.byShift?.[shiftId]?.total) || 0;
+    const expected = salary - deduction;
+    return `
+      <div class="shift-salary-summary-card" data-shift-salary="${shiftId}" data-base-salary="${salary}">
+        <h4>الوردية ${label}</h4>
+        <div class="shift-salary-summary-line"><span>الراتب الأساسي</span><div class="shift-salary-private-value"><div class="salary-amount" id="${shiftId}BaseSalaryAmount" data-value="${salary}"><span class="salary-hidden">●●●●●</span><span class="salary-visible" style="display:none">${salary.toLocaleString('ar-SA')} ريال</span></div><button type="button" class="shift-salary-toggle" onclick="toggleSalaryVisibility('${shiftId}BaseSalary')">إظهار</button></div></div>
+        <div class="shift-salary-summary-line"><span>الخصميات</span><strong class="shift-salary-deductions">${deduction.toLocaleString('ar-SA')} ريال</strong></div>
+        <div class="shift-salary-summary-line expected"><span>الراتب المتوقع</span><div class="shift-salary-private-value"><div class="salary-amount shift-salary-expected" id="${shiftId}ExpectedSalaryAmount" data-value="${expected}"><span class="salary-hidden">●●●●●</span><span class="salary-visible" style="display:none">${expected.toLocaleString('ar-SA')} ريال</span></div><button type="button" class="shift-salary-toggle" onclick="toggleSalaryVisibility('${shiftId}ExpectedSalary')">إظهار</button></div></div>
+      </div>`;
+  }).join('') : '';
   
   // Generate incentives HTML - Under Development
   // عرض بطاقة قيد التطوير
@@ -9642,7 +9740,7 @@ async function loadTeacherHomeSection(container, renderId = teacherSectionRender
             <div class="salary-item base-salary">
               <span class="salary-icon">💰</span>
               <div class="salary-details">
-                <div class="salary-label">الراتب الأساسي</div>
+                <div class="salary-label">${dualShiftMode ? 'إجمالي الراتب الأساسي' : staffSettings.workSchedule?.shiftMode === 'morning' ? 'الراتب الأساسي · الصباح' : 'الراتب الأساسي'}</div>
                 <div class="salary-amount-wrapper">
                   <div class="salary-amount" id="baseSalaryAmount" data-value="${baseSalary}">
                     <span class="salary-hidden">●●●●●</span>
@@ -9658,6 +9756,7 @@ async function loadTeacherHomeSection(container, renderId = teacherSectionRender
               </div>
             </div>
           </div>
+          ${dualShiftMode ? `<div class="shift-salary-summary-grid">${shiftSalaryBreakdownHTML}</div>` : ''}
           
           <div class="salary-row">
             <div class="salary-item deductions ${totalDeductions > 0 ? 'clickable' : ''}" ${totalDeductions > 0 ? `onclick="window.openPenaltiesBottomSheet(${JSON.stringify(penaltiesData).replace(/"/g, '&quot;')}, '${currentMonthName}')"` : ''}>
@@ -9768,7 +9867,7 @@ async function loadTeacherHomeSection(container, renderId = teacherSectionRender
     console.log('🔄 Attendance changed! Snapshot size:', snapshot.size);
     
     // Recalculate penalties
-    const updatedPenalties = await getMonthlyPenalties(teacherId, currentYear, currentMonth);
+    const updatedPenalties = await getMonthlyPenalties(teacherId, currentYear, currentMonth, staffSettings.workSchedule?.shiftMode);
     console.log('📊 Updated penalties:', updatedPenalties);
     
     const updatedTotalDeductions = updatedPenalties.total;
@@ -10026,6 +10125,16 @@ window.openPenaltiesBottomSheet = function(penaltiesData, monthName) {
       ` : ''}
     </div>
   `;
+
+  const shiftBreakdownHTML = penaltiesData.shiftMode === 'dual' ? `
+    <div class="penalty-shift-breakdown">
+      <h4>تفصيل الخصميات حسب الوردية</h4>
+      ${['morning', 'asr'].map(shiftId => {
+        const label = shiftId === 'morning' ? 'الصباح' : 'العصر';
+        const breakdown = penaltiesData.byShift?.[shiftId] || { late: 0, earlyLeave: 0, absence: 0, total: 0 };
+        return `<div class="penalty-shift-breakdown-row"><strong>${label}</strong><span>تأخير ${breakdown.late} ريال</span><span>خروج ${breakdown.earlyLeave} ريال</span><span>غياب ${breakdown.absence} ريال</span><b>الإجمالي ${breakdown.total} ريال</b></div>`;
+      }).join('')}
+    </div>` : '';
   
   bottomSheet.innerHTML = `
     <div class="bottom-sheet-header">
@@ -10042,6 +10151,7 @@ window.openPenaltiesBottomSheet = function(penaltiesData, monthName) {
       </div>
       
       ${summaryHTML}
+      ${shiftBreakdownHTML}
       
       <div class="incentives-note">
         <span class="note-icon">ℹ️</span>
@@ -10399,6 +10509,10 @@ async function loadAttendanceData(year, month, overrideStaffId = null) {
     
     // Fetch staff settings for shift times
     const settings = await getStaffSettings(teacherId);
+    if (settings.workSchedule?.shiftMode === 'morning' || settings.workSchedule?.shiftMode === 'dual') {
+      await loadMultiShiftAttendanceData(year, month, teacherId, settings);
+      return;
+    }
     
     // Fetch actual attendance records from Firestore
     // Using document IDs instead of query to avoid composite index requirement
@@ -10799,6 +10913,439 @@ async function loadAttendanceData(year, month, overrideStaffId = null) {
   }
 }
 
+async function loadMultiShiftAttendanceData(year, month, teacherId, settings) {
+  const allWorkingDays = getAllWorkingDaysInMonth(year, month);
+  const shiftIds = settings.workSchedule.shiftMode === 'dual' ? ['morning', 'asr'] : ['morning'];
+  const isAdminMode = sessionStorage.getItem('loggedInAdmin') === 'true';
+  const penaltyActionButton = (date, shiftId, type, amount, original, label) => {
+    if (!isAdminMode || (!(Number(amount) > 0) && !(Number(original) > 0))) return '';
+    return `<button type="button" class="multi-report-penalty-action" onclick="window.showPenaltyActionSheet('${teacherId}', '${date}', '${type}', '${shiftId}')">${label}</button>`;
+  };
+  const penaltyCheckbox = (date, shiftId, type, amount, original) => {
+    if (!isAdminMode || (!(Number(amount) > 0) && !(Number(original) > 0))) return '';
+    return `<label class="penalty-checkbox-wrapper multi-report-checkbox-wrapper"><input type="checkbox" class="penalty-checkbox" data-penalty-key="${teacherId}|${date}|${type}|${shiftId}" onchange="handlePenaltyCheckboxChange(this)"><span class="penalty-checkbox-custom"></span></label>`;
+  };
+  const shiftEditButton = (date, shiftId) => isAdminMode
+    ? `<button type="button" class="multi-report-edit-action" onclick="window.openMultiShiftEditModal('${teacherId}', '${date}', '${shiftId}')">تعديل</button>`
+    : '';
+  const records = await Promise.all(allWorkingDays.map(async day => {
+    const [attendanceDoc, prayerTimes] = await Promise.all([
+      getDoc(doc(db, 'teacherAttendance', `${teacherId}_${day.date}`)).catch(() => null),
+      getPrayerTimesLocal(day.date).catch(() => null)
+    ]);
+    const attendance = attendanceDoc?.exists() ? attendanceDoc.data() : {};
+    const shifts = getShiftRecordsForMode(attendance, settings.workSchedule.shiftMode);
+    const shiftRecords = {};
+
+    for (const shiftId of shiftIds) {
+      const saved = shifts[shiftId] || {};
+      const configured = getMultiShiftScheduleTimes(day.date, settings, shiftId, prayerTimes);
+      const start = getAttendanceDateValue(saved.scheduledStartTime) || configured.start;
+      const end = getAttendanceDateValue(saved.scheduledEndTime) || configured.end;
+      const annualLeave = saved.isAnnualVacation || saved.status === 'annual-vacation';
+      const absent = saved.status === 'absent' || annualLeave;
+      const registered = Boolean(saved.checkInTime || absent);
+      shiftRecords[shiftId] = {
+        ...saved,
+        start,
+        end,
+        annualLeave,
+        absent,
+        registered,
+        arrival: formatAttendanceTime(saved.checkInTime),
+        departure: formatAttendanceTime(saved.checkOutTime)
+      };
+    }
+
+    return { ...day, attendance, shiftRecords };
+  }));
+
+  let totalAbsences = 0;
+  let annualLeaveCount = 0;
+  let totalDeductions = 0;
+  let absenceDeductions = 0;
+  let lateDeductions = 0;
+  let earlyDeductions = 0;
+  const deductionsByShift = { morning: 0, asr: 0 };
+  const mobileCards = [];
+
+  const tableRows = records.map(day => {
+    const holiday = day.dayInfo.isOfficialHoliday;
+    const dayPenalty = { morning: 0, asr: 0 };
+    const cells = shiftIds.map(shiftId => {
+      const shift = day.shiftRecords[shiftId];
+      if (holiday) {
+        return { arrival: 'عطلة رسمية', departure: '—', details: day.dayInfo.holidayInfo?.name || 'إجازة رسمية' };
+      }
+
+      const label = shiftId === 'morning' ? 'الصباح' : 'العصر';
+      if (shift.annualLeave) {
+        annualLeaveCount++;
+        return { arrival: 'إجازة سنوية', departure: '—', details: 'مدفوعة، دون خصم من الراتب' };
+      }
+      if (shift.absent) {
+        totalAbsences++;
+        const amount = shift.absenceApprovalStatus === 'pardoned' ? 0 : Number(shift.absenceDeduction) || 0;
+        absenceDeductions += amount;
+        dayPenalty[shiftId] += amount;
+        const pardonLabel = shift.absenceApprovalStatus === 'pardoned' ? 'سماح' : 'إجراء الخصم';
+        const action = shift.isAnnualVacation ? '' : penaltyActionButton(day.date, shiftId, 'absence', shift.absenceDeduction, shift.absenceDeductionOriginal, pardonLabel);
+        const checkbox = shift.isAnnualVacation ? '' : penaltyCheckbox(day.date, shiftId, 'absence', shift.absenceDeduction, shift.absenceDeductionOriginal);
+        return { arrival: 'غائب', departure: '—', details: `${escapeAttendanceText(shift.absentReason || 'غياب عادي')}${shift.absenceDeductionOriginal ? ` · ${shift.absenceDeductionOriginal} ريال` : shift.absenceDeduction ? ` · خصم ${shift.absenceDeduction} ريال` : ''} ${checkbox} ${action}` };
+      }
+      if (!shift.registered) {
+        return { arrival: '—', departure: '—', details: 'لم يتم التسجيل' };
+      }
+
+      const late = shift.lateApprovalStatus === 'pardoned' ? 0 : Number(shift.lateDeduction) || 0;
+      const early = shift.earlyLeaveApprovalStatus === 'pardoned' ? 0 : Number(shift.earlyLeaveDeduction) || 0;
+      lateDeductions += late;
+      earlyDeductions += early;
+      dayPenalty[shiftId] += late + early;
+      const lateAction = penaltyActionButton(day.date, shiftId, 'late', shift.lateDeduction, shift.lateDeductionOriginal, shift.lateApprovalStatus === 'pardoned' ? 'سماح التأخير' : 'إجراء التأخير');
+      const earlyAction = penaltyActionButton(day.date, shiftId, 'earlyLeave', shift.earlyLeaveDeduction, shift.earlyLeaveDeductionOriginal, shift.earlyLeaveApprovalStatus === 'pardoned' ? 'سماح الخروج' : 'إجراء الخروج');
+      const lateCheckbox = penaltyCheckbox(day.date, shiftId, 'late', shift.lateDeduction, shift.lateDeductionOriginal);
+      const earlyCheckbox = penaltyCheckbox(day.date, shiftId, 'earlyLeave', shift.earlyLeaveDeduction, shift.earlyLeaveDeductionOriginal);
+      return {
+        arrival: `${formatConfiguredShiftTime(shift.start)} · ${shift.arrival}`,
+        departure: `${formatConfiguredShiftTime(shift.end)} · ${shift.departure}`,
+        details: `تأخير ${shift.lateDeductionOriginal || shift.lateDeduction || 0} ريال ${lateCheckbox} ${lateAction} · خروج مبكر ${shift.earlyLeaveDeductionOriginal || shift.earlyLeaveDeduction || 0} ريال ${earlyCheckbox} ${earlyAction}`
+      };
+    });
+    const dayTotal = dayPenalty.morning + dayPenalty.asr;
+    totalDeductions += dayTotal;
+    shiftIds.forEach(shiftId => {
+      deductionsByShift[shiftId] += dayPenalty[shiftId] || 0;
+    });
+    const mobileShiftCards = shiftIds.map((shiftId, index) => {
+      const shift = day.shiftRecords[shiftId];
+      const label = shiftId === 'morning' ? 'الصباح' : 'العصر';
+      const cell = cells[index];
+      return `
+        <section class="multi-report-mobile-shift">
+          <h4>وردية ${label}</h4>
+          <div class="multi-report-mobile-times">
+            <div><span>الحضور</span><strong>${cell.arrival}</strong></div>
+            <div><span>الانصراف</span><strong>${cell.departure}</strong></div>
+          </div>
+          <p>${cell.details}</p>
+          ${shiftEditButton(day.date, shiftId)}
+        </section>`;
+    }).join('');
+    mobileCards.push(`
+      <article class="multi-report-mobile-day ${holiday ? 'holiday-row' : ''}">
+        <header><div><strong>${day.dayInfo.dayNameArabic}</strong><span>${formatGregorianDate(day.date)}</span></div><b>إجمالي الخصم: ${dayTotal.toLocaleString('ar-SA')} ريال</b></header>
+        <div class="multi-report-mobile-shifts">${mobileShiftCards}</div>
+      </article>`);
+
+    const shiftCell = (cell, shiftId) => `
+      <td class="multi-report-time-cell">${cell.arrival}</td>
+      <td class="multi-report-time-cell">${cell.departure}</td>
+      <td class="multi-report-detail-cell">${cell.details} ${shiftEditButton(day.date, shiftId)}</td>`;
+    const morningCells = shiftCell(cells[0], 'morning');
+    const asrCells = shiftIds.length > 1 ? shiftCell(cells[1], 'asr') : '<td colspan="3" class="multi-report-detail-cell">لا توجد وردية عصر</td>';
+
+    return `
+      <tr class="${holiday ? 'holiday-row' : ''}">
+        <td class="date-cell"><div class="date-day">${day.dayInfo.dayNameArabic}</div><div class="date-gregorian">${formatGregorianDate(day.date)}</div></td>
+        ${morningCells}
+        ${asrCells}
+        <td class="multi-report-total-cell">${dayTotal.toLocaleString('ar-SA')} ريال</td>
+      </tr>`;
+  }).join('');
+
+  const salaryByShift = Object.fromEntries(shiftIds.map(shiftId => [shiftId, getShiftSalary(settings, shiftId)]));
+  const baseSalary = shiftIds.reduce((total, shiftId) => total + salaryByShift[shiftId], 0);
+  const expectedByShift = Object.fromEntries(shiftIds.map(shiftId => [
+    shiftId,
+    salaryByShift[shiftId] - deductionsByShift[shiftId]
+  ]));
+  const expectedSalary = shiftIds.reduce((total, shiftId) => total + expectedByShift[shiftId], 0);
+  const shiftSalarySummary = shiftIds.map(shiftId => {
+    const label = shiftId === 'morning' ? 'الصباح' : 'العصر';
+    return `
+      <div class="summary-item"><div class="summary-details"><div class="summary-label">الراتب الأساسي · ${label}</div><div class="summary-value">${salaryByShift[shiftId].toLocaleString('ar-SA')} ريال</div></div></div>
+      <div class="summary-item"><div class="summary-details"><div class="summary-label">خصميات · ${label}</div><div class="summary-value">${deductionsByShift[shiftId].toLocaleString('ar-SA')} ريال</div></div></div>
+      <div class="summary-item expected-salary-item"><div class="summary-details"><div class="summary-label">الراتب المتوقع · ${label}</div><div class="summary-value">${expectedByShift[shiftId].toLocaleString('ar-SA')} ريال</div></div></div>`;
+  }).join('');
+  const heading = settings.workSchedule.shiftMode === 'dual'
+    ? 'تقرير الحضور الشهري · الصباح والعصر'
+    : 'تقرير الحضور الشهري · الصباح';
+  const tableHtml = `
+    <div class="multi-shift-report">
+      <h3 class="multi-shift-report-title">${heading}</h3>
+      <div class="table-wrapper multi-shift-report-table-wrapper">
+        <table class="attendance-table keep-table multi-shift-report-table">
+          <thead>
+            <tr>
+              <th rowspan="2">اليوم والتاريخ</th>
+              <th colspan="3">الوردية الصباحية</th>
+              ${shiftIds.length > 1 ? '<th colspan="3">وردية العصر</th>' : ''}
+              <th rowspan="2">إجمالي خصم اليوم</th>
+            </tr>
+            <tr>
+              <th>الحضور</th><th>الانصراف</th><th>الحالة والخصم</th>
+              ${shiftIds.length > 1 ? '<th>الحضور</th><th>الانصراف</th><th>الحالة والخصم</th>' : ''}
+            </tr>
+          </thead>
+          <tbody>${tableRows}</tbody>
+        </table>
+      </div>
+      <div class="multi-shift-report-mobile">${mobileCards.join('')}</div>
+      <div class="attendance-summary multi-shift-report-summary">
+        <h4>الملخص الشهري</h4>
+        <div class="summary-grid">
+          ${shiftSalarySummary}
+          <div class="summary-item"><div class="summary-details"><div class="summary-label">إجمالي الراتب الأساسي</div><div class="summary-value">${baseSalary.toLocaleString('ar-SA')} ريال</div></div></div>
+          <div class="summary-item"><div class="summary-details"><div class="summary-label">غياب الورديات</div><div class="summary-value">${totalAbsences}</div></div></div>
+          ${shiftIds.includes('asr') ? `<div class="summary-item"><div class="summary-details"><div class="summary-label">إجازات العصر السنوية</div><div class="summary-value">${annualLeaveCount} يوم</div></div></div>` : ''}
+          <div class="summary-item"><div class="summary-details"><div class="summary-label">خصومات الغياب</div><div class="summary-value">${absenceDeductions.toLocaleString('ar-SA')} ريال</div></div></div>
+          <div class="summary-item"><div class="summary-details"><div class="summary-label">خصومات التأخير</div><div class="summary-value">${lateDeductions.toLocaleString('ar-SA')} ريال</div></div></div>
+          <div class="summary-item"><div class="summary-details"><div class="summary-label">خصومات الخروج المبكر</div><div class="summary-value">${earlyDeductions.toLocaleString('ar-SA')} ريال</div></div></div>
+          <div class="summary-item total"><div class="summary-details"><div class="summary-label">إجمالي الخصومات</div><div class="summary-value">${totalDeductions.toLocaleString('ar-SA')} ريال</div></div></div>
+          <div class="summary-item expected-salary-item"><div class="summary-details"><div class="summary-label">إجمالي الراتب المتوقع</div><div class="summary-value">${expectedSalary.toLocaleString('ar-SA')} ريال</div></div></div>
+        </div>
+      </div>
+    </div>`;
+
+  const loadingEl = document.querySelector('.attendance-loading');
+  const tableContainer = document.querySelector('.attendance-table-container');
+  if (loadingEl) loadingEl.style.display = 'none';
+  if (tableContainer) {
+    tableContainer.innerHTML = tableHtml;
+    tableContainer.style.display = 'block';
+  }
+}
+
+window.openMultiShiftEditModal = async function(staffId, date, shiftId) {
+  try {
+    const [attendanceDoc, settings, prayerTimes] = await Promise.all([
+      getDoc(doc(db, 'teacherAttendance', `${staffId}_${date}`)),
+      getStaffSettings(staffId),
+      getPrayerTimesLocal(date)
+    ]);
+    const record = attendanceDoc.exists() ? attendanceDoc.data() : {};
+    const shift = getShiftRecordsForMode(record, settings.workSchedule?.shiftMode)[shiftId] || {};
+    const label = shiftId === 'morning' ? 'الوردية الصباحية' : 'وردية العصر';
+    const annualOption = shiftId === 'asr'
+      ? `<option value="annual-vacation" ${(shift.isAnnualVacation || shift.status === 'annual-vacation') ? 'selected' : ''}>إجازة سنوية مدفوعة</option>`
+      : '';
+    const timeValue = value => {
+      const time = getAttendanceDateValue(value);
+      return time ? `${String(time.getHours()).padStart(2, '0')}:${String(time.getMinutes()).padStart(2, '0')}` : '';
+    };
+    const currentStatus = shift.isAnnualVacation || shift.status === 'annual-vacation'
+      ? 'annual-vacation'
+      : shift.status === 'absent' ? 'absent'
+      : shift.checkInTime ? 'present' : 'not-registered';
+    const modal = document.createElement('div');
+    modal.className = 'attendance-modal multi-shift-edit-modal';
+    modal.innerHTML = `
+      <div class="modal-overlay" onclick="closeMultiShiftEditModal()"></div>
+      <div class="modal-bottom-sheet">
+        <div class="modal-header">
+          <h3>تعديل ${label} · ${formatGregorianDate(date)}</h3>
+          <button class="modal-close" onclick="closeMultiShiftEditModal()">×</button>
+        </div>
+        <div class="modal-body">
+          <label class="multi-shift-field-label" for="multiShiftEditStatus">حالة الوردية</label>
+          <select id="multiShiftEditStatus" class="form-input" onchange="toggleMultiShiftEditFields()">
+            <option value="not-registered" ${currentStatus === 'not-registered' ? 'selected' : ''}>غير مسجل</option>
+            <option value="present" ${currentStatus === 'present' ? 'selected' : ''}>حاضر</option>
+            <option value="absent" ${currentStatus === 'absent' ? 'selected' : ''}>غياب عادي</option>
+            ${annualOption}
+          </select>
+          <div id="multiShiftEditTimes">
+            <label class="multi-shift-field-label" for="multiShiftEditCheckIn">وقت الحضور</label>
+            <input type="time" id="multiShiftEditCheckIn" class="form-input" value="${timeValue(shift.checkInTime)}">
+            <label class="multi-shift-field-label" for="multiShiftEditCheckOut">وقت الانصراف</label>
+            <input type="time" id="multiShiftEditCheckOut" class="form-input" value="${timeValue(shift.checkOutTime)}">
+          </div>
+          <div id="multiShiftEditReasonFields">
+            <label class="multi-shift-field-label" for="multiShiftEditReason">السبب أو الملاحظة</label>
+            <textarea id="multiShiftEditReason" class="notes-textarea">${escapeAttendanceText(shift.absentReason || shift.checkInNotes || shift.checkOutNotes || '')}</textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="modal-btn primary" onclick="saveMultiShiftEdit('${staffId}', '${date}', '${shiftId}')">حفظ التعديل</button>
+          <button class="modal-btn secondary" onclick="closeMultiShiftEditModal()">إلغاء</button>
+        </div>
+      </div>`;
+    document.body.appendChild(modal);
+    setTimeout(() => modal.classList.add('show'), 10);
+    window.toggleMultiShiftEditFields();
+  } catch (error) {
+    console.error('Error opening multi-shift edit modal:', error);
+    alert('تعذر فتح تعديل الوردية.');
+  }
+};
+
+window.toggleMultiShiftEditFields = function() {
+  const status = document.getElementById('multiShiftEditStatus')?.value;
+  const times = document.getElementById('multiShiftEditTimes');
+  const reason = document.getElementById('multiShiftEditReasonFields');
+  if (!times || !reason) return;
+  times.hidden = status !== 'present';
+  reason.hidden = status === 'not-registered';
+};
+
+window.closeMultiShiftEditModal = function() {
+  const modal = document.querySelector('.multi-shift-edit-modal');
+  if (modal) {
+    modal.classList.remove('show');
+    setTimeout(() => modal.remove(), 300);
+  }
+};
+
+window.saveMultiShiftEdit = async function(staffId, date, shiftId) {
+  try {
+    const status = document.getElementById('multiShiftEditStatus').value;
+    const [attendanceDoc, settings, prayerTimes] = await Promise.all([
+      getDoc(doc(db, 'teacherAttendance', `${staffId}_${date}`)),
+      getStaffSettings(staffId),
+      getPrayerTimesLocal(date)
+    ]);
+    const currentData = attendanceDoc.exists() ? attendanceDoc.data() : {};
+    const shifts = getShiftRecordsForMode(currentData, settings.workSchedule?.shiftMode);
+    const previousShift = shifts[shiftId] || {};
+    const previousAnnualLeave = previousShift.isAnnualVacation || previousShift.status === 'annual-vacation';
+    const nextAnnualLeave = status === 'annual-vacation';
+    const vacationDays = settings.vacationDays || { annual: 6, used: 0, remaining: 6 };
+    if (nextAnnualLeave && shiftId !== 'asr') {
+      alert('الإجازة السنوية متاحة لوردية العصر فقط.');
+      return;
+    }
+    if (nextAnnualLeave && !previousAnnualLeave && Number(vacationDays.remaining) <= 0) {
+      alert('لا يوجد رصيد متبقٍ من الإجازة السنوية.');
+      return;
+    }
+
+    const resetPenalties = {
+      lateMinutes: 0,
+      lateDeduction: 0,
+      lateDeductionOriginal: null,
+      lateApprovalStatus: null,
+      earlyMinutes: 0,
+      earlyLeaveDeduction: 0,
+      earlyLeaveDeductionOriginal: null,
+      earlyLeaveApprovalStatus: null,
+      absenceDeduction: 0,
+      absenceDeductionOriginal: null,
+      absenceApprovalStatus: null
+    };
+    let updatedShift;
+    if (status === 'not-registered') {
+      updatedShift = { status: 'not-registered' };
+    } else if (status === 'annual-vacation') {
+      updatedShift = {
+        ...resetPenalties,
+        status: 'annual-vacation',
+        isAnnualVacation: true,
+        absenceDeduction: 0,
+        checkInTime: null,
+        checkOutTime: null,
+        checkInNotes: null,
+        checkOutNotes: null,
+        absentReason: document.getElementById('multiShiftEditReason').value.trim() || 'إجازة سنوية معتمدة'
+      };
+    } else if (status === 'absent') {
+      const reason = document.getElementById('multiShiftEditReason').value.trim();
+      if (!reason) {
+        alert('يرجى إدخال سبب الغياب.');
+        return;
+      }
+      updatedShift = {
+        ...resetPenalties,
+        status: 'absent',
+        isAnnualVacation: false,
+        checkInTime: null,
+        checkOutTime: null,
+        checkInNotes: null,
+        checkOutNotes: null,
+        absentReason: reason,
+        absenceDeduction: calculateShiftAbsenceDeduction(settings, shiftId),
+      };
+    } else {
+      const checkInValue = document.getElementById('multiShiftEditCheckIn').value;
+      const checkOutValue = document.getElementById('multiShiftEditCheckOut').value;
+      if (!checkInValue || !checkOutValue) {
+        alert('يرجى إدخال وقت الحضور والانصراف.');
+        return;
+      }
+      const checkInTime = new Date(`${date}T${checkInValue}:00`);
+      const checkOutTime = new Date(`${date}T${checkOutValue}:00`);
+      if (checkOutTime <= checkInTime) {
+        alert('يجب أن يكون وقت الانصراف بعد وقت الحضور.');
+        return;
+      }
+      const times = getMultiShiftScheduleTimes(date, settings, shiftId, prayerTimes);
+      const late = calculateShiftDeduction(checkInTime, times.start, settings.penalties?.latePenalty, 'late');
+      const early = calculateShiftDeduction(checkOutTime, times.end, settings.penalties?.earlyLeavePenalty, 'early');
+      if (!times.start || !times.end) {
+        alert('إعداد وقت بداية أو نهاية الوردية غير مكتمل.');
+        return;
+      }
+      const note = document.getElementById('multiShiftEditReason').value.trim();
+      updatedShift = {
+        ...resetPenalties,
+        status: 'present',
+        isAnnualVacation: false,
+        absentReason: null,
+        checkInTime: Timestamp.fromDate(checkInTime),
+        checkOutTime: Timestamp.fromDate(checkOutTime),
+        scheduledStartTime: Timestamp.fromDate(times.start),
+        scheduledEndTime: Timestamp.fromDate(times.end),
+        checkInNotes: note,
+        checkOutNotes: note,
+        lateMinutes: late.minutes,
+        lateDeduction: late.deduction,
+        earlyMinutes: early.minutes,
+        earlyLeaveDeduction: early.deduction,
+        absenceDeduction: 0
+      };
+    }
+
+    const batch = writeBatch(db);
+    const attendanceRef = doc(db, 'teacherAttendance', `${staffId}_${date}`);
+    batch.set(attendanceRef, {
+      teacherId: staffId,
+      staffId,
+      date,
+      shifts: {
+        ...shifts,
+        [shiftId]: {
+          ...(status === 'not-registered' ? {} : previousShift),
+          ...updatedShift,
+          updatedAt: serverTimestamp()
+        }
+      },
+      updatedAt: serverTimestamp(),
+      updatedBy: 'admin'
+    }, { merge: true });
+
+    if (previousAnnualLeave !== nextAnnualLeave) {
+      const annual = Number(vacationDays.annual) || 6;
+      const used = Math.max(0, (Number(vacationDays.used) || 0) + (nextAnnualLeave ? 1 : -1));
+      const remaining = nextAnnualLeave
+        ? Math.max(0, (Number(vacationDays.remaining) || 0) - 1)
+        : Math.min(annual, (Number(vacationDays.remaining) || 0) + 1);
+      batch.set(doc(db, 'staffSettings', staffId), {
+        vacationDays: { ...vacationDays, annual, used, remaining },
+        updatedAt: serverTimestamp()
+      }, { merge: true });
+    }
+
+    await batch.commit();
+    firestoreCache.delete(`staffSettings_${staffId}`);
+    window.closeMultiShiftEditModal();
+    if (window.refreshAttendanceModal) await window.refreshAttendanceModal();
+    else await window.viewStaffAttendanceReport();
+  } catch (error) {
+    console.error('Error saving multi-shift attendance edit:', error);
+    alert('تعذر حفظ تعديل الوردية.');
+  }
+};
+
 // Download Attendance PDF
 window.downloadAttendancePDF = async function() {
   try {
@@ -11118,6 +11665,11 @@ async function loadTeacherAttendanceSection(container) {
     shiftStartTime = await calculateShiftStart(prayerTimes, teacherId, todayKey);
     shiftEndTime = await calculateShiftEnd(prayerTimes, teacherId, todayKey);
   }
+
+  if (settings.workSchedule?.shiftMode === 'morning' || settings.workSchedule?.shiftMode === 'dual') {
+    await renderMultiShiftAttendanceSection(container, today, prayerTimes, settings, teacherId);
+    return;
+  }
   
   container.innerHTML = `
     <div class="attendance-page">
@@ -11235,7 +11787,8 @@ function getConfiguredShiftDate(dateString, settings, shiftType, prayerTimes) {
   const fixedTime = isStart ? schedule.fixedStartTime : schedule.fixedEndTime;
   const baseDate = new Date(`${dateString}T00:00:00`);
 
-  if (mode === 'fixed' && fixedTime) {
+  if (mode === 'fixed') {
+    if (!fixedTime) return null;
     const match = fixedTime.match(/^(\d{2}):(\d{2})$/);
     if (!match) return null;
     baseDate.setHours(Number(match[1]), Number(match[2]), 0, 0);
@@ -11273,6 +11826,373 @@ async function calculateShiftStart(prayerTimes, staffId, dateString) {
 async function calculateShiftEnd(prayerTimes, staffId, dateString) {
   const settings = await getStaffSettings(staffId);
   return formatConfiguredShiftTime(getConfiguredShiftDate(dateString, settings, 'end', prayerTimes));
+}
+
+function getMultiShiftScheduleTimes(dateString, settings, shiftId, prayerTimes) {
+  const schedule = settings.workSchedule || {};
+  if (shiftId === 'morning') {
+    const morning = schedule.morningShift || {};
+    return {
+      start: getConfiguredShiftDate(dateString, { workSchedule: { startTimeMode: 'fixed', fixedStartTime: morning.startTime } }, 'start', prayerTimes),
+      end: getConfiguredShiftDate(dateString, { workSchedule: { endTimeMode: 'fixed', fixedEndTime: morning.endTime } }, 'end', prayerTimes)
+    };
+  }
+
+  const asrSchedule = schedule.asrShift || schedule;
+  return {
+    start: getConfiguredShiftDate(dateString, { workSchedule: asrSchedule }, 'start', prayerTimes),
+    end: getConfiguredShiftDate(dateString, { workSchedule: asrSchedule }, 'end', prayerTimes)
+  };
+}
+
+function getAttendanceDateValue(value) {
+  if (!value) return null;
+  if (typeof value.toDate === 'function') return value.toDate();
+  if (value.seconds) return new Date(value.seconds * 1000);
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function escapeAttendanceText(value) {
+  return String(value ?? '').replace(/[&<>"']/g, character => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  })[character]);
+}
+
+function getShiftRecordsForMode(attendance, shiftMode) {
+  if (attendance.shifts && typeof attendance.shifts === 'object') return attendance.shifts;
+  const hasLegacyAttendance = attendance.checkInTime || attendance.checkOutTime ||
+    attendance.status === 'present' || attendance.status === 'absent' || attendance.isAnnualVacation;
+  if (shiftMode !== 'dual' || !hasLegacyAttendance) return {};
+
+  const legacyFields = [
+    'status', 'checkInTime', 'checkOutTime', 'checkInNotes', 'checkOutNotes', 'absentReason',
+    'lateMinutes', 'lateDeduction', 'lateDeductionOriginal', 'lateApprovalStatus',
+    'earlyMinutes', 'earlyLeaveDeduction', 'earlyLeaveDeductionOriginal', 'earlyLeaveApprovalStatus',
+    'absenceDeduction', 'absenceDeductionOriginal', 'absenceApprovalStatus', 'isAnnualVacation'
+  ];
+  const asrRecord = {};
+  legacyFields.forEach(field => {
+    if (attendance[field] !== undefined) asrRecord[field] = attendance[field];
+  });
+  return { asr: asrRecord };
+}
+
+function formatAttendanceTime(value) {
+  const date = getAttendanceDateValue(value);
+  return date ? date.toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit', hour12: true }) : '—';
+}
+
+function calculateShiftDeduction(actualTime, scheduledTime, penaltySettings, kind) {
+  if (!actualTime || !scheduledTime) return { minutes: 0, deduction: 0 };
+  const difference = kind === 'late'
+    ? actualTime.getTime() - scheduledTime.getTime()
+    : scheduledTime.getTime() - actualTime.getTime();
+  const minutes = Math.max(0, Math.floor(difference / 60000));
+  if (minutes === 0 || !penaltySettings?.enabled) return { minutes, deduction: 0 };
+
+  const effectiveMinutes = Math.max(0, minutes - (Number(penaltySettings.graceMinutes) || 0));
+  const intervalMinutes = Number(penaltySettings.intervalMinutes) || 30;
+  const amount = Number(penaltySettings.amount) || 0;
+  let deduction = effectiveMinutes > 0 ? Math.ceil(effectiveMinutes / intervalMinutes) * amount : 0;
+  if (penaltySettings.maxDailyPenalty > 0) {
+    deduction = Math.min(deduction, penaltySettings.maxDailyPenalty);
+  }
+  return { minutes, deduction };
+}
+
+function calculateShiftAbsenceDeduction(settings, shiftId) {
+  const config = settings.penalties?.absencePenalty || { enabled: true, calculationMethod: 'salary_divided_by_30' };
+  if (config.enabled === false) return 0;
+  const salary = shiftId ? getShiftSalary(settings, shiftId) : getConfiguredBaseSalary(settings);
+  if (config.calculationMethod === 'fixed' || config.calculationMethod === 'fixed_amount' || config.calculationMethod === 'custom_amount') {
+    return Number(config.fixedAmount ?? config.customAmount) || 0;
+  }
+  return Math.round(salary / 30);
+}
+
+async function renderMultiShiftAttendanceSection(container, today, prayerTimes, settings, staffId) {
+  const dateKey = getLocalDateKey(today);
+  const attendanceRef = doc(db, 'teacherAttendance', `${staffId}_${dateKey}`);
+  const attendanceDoc = await getDoc(attendanceRef);
+  const attendance = attendanceDoc.exists() ? attendanceDoc.data() : {};
+  const shifts = getShiftRecordsForMode(attendance, settings.workSchedule.shiftMode);
+  const shiftIds = settings.workSchedule.shiftMode === 'dual' ? ['morning', 'asr'] : ['morning'];
+  const vacationDays = settings.vacationDays || { annual: 6, used: 0, remaining: 6 };
+
+  const shiftCards = shiftIds.map(shiftId => {
+    const shiftRecord = shifts[shiftId] || {};
+    const times = getMultiShiftScheduleTimes(dateKey, settings, shiftId, prayerTimes);
+    const label = shiftId === 'morning' ? 'الوردية الصباحية' : 'وردية العصر';
+    const status = shiftRecord.isAnnualVacation ? 'إجازة سنوية مدفوعة' :
+      shiftRecord.status === 'absent' ? 'غياب عادي' :
+      shiftRecord.checkOutTime ? 'اكتملت الوردية' :
+      shiftRecord.checkInTime ? 'تم تسجيل الحضور' : 'لم يبدأ التسجيل';
+    const statusClass = shiftRecord.isAnnualVacation ? 'annual-vacation' :
+      shiftRecord.status === 'absent' ? 'absent' :
+      shiftRecord.checkOutTime ? 'complete' :
+      shiftRecord.checkInTime ? 'in-progress' : 'pending';
+    let actions = '';
+
+    if ((!shiftRecord.status || shiftRecord.status === 'not-registered') && !shiftRecord.checkInTime) {
+      actions = `
+        <div class="multi-shift-actions">
+          <button class="attendance-btn primary-btn" onclick="openMultiShiftAttendanceModal('${shiftId}', 'checkIn')">تسجيل الحضور</button>
+          <button class="attendance-btn absent-btn" onclick="openMultiShiftAttendanceModal('${shiftId}', 'absence')">تسجيل غياب</button>
+        </div>`;
+    } else if (shiftRecord.checkInTime && !shiftRecord.checkOutTime) {
+      actions = `<button class="attendance-btn checkout-btn" onclick="openMultiShiftAttendanceModal('${shiftId}', 'checkOut')">تسجيل الانصراف</button>`;
+    }
+
+
+  window.openMultiShiftAttendanceModal = async function(shiftId, action) {
+    if (!['morning', 'asr'].includes(shiftId) || !['checkIn', 'checkOut', 'absence'].includes(action)) return;
+    if (action === 'checkIn') {
+      const dayInfo = getDayInfo(new Date());
+      if (dayInfo.isWeekend || dayInfo.isOfficialHoliday) {
+        showDayTypeWarningModal({
+          icon: dayInfo.isWeekend ? '🏖️' : '🎉',
+          title: dayInfo.isWeekend ? 'اليوم إجازة أسبوعية' : 'اليوم إجازة رسمية',
+          message: dayInfo.isWeekend ? 'لا يمكن تسجيل الحضور في أيام الجمعة والسبت' : `الآن فترة إجازة ${dayInfo.holidayInfo?.name || 'رسمية'}`,
+          subtitle: dayInfo.isWeekend ? 'التحضير متاح فقط في أيام الدراسة' : '',
+          type: dayInfo.isWeekend ? 'weekend' : 'holiday'
+        });
+        return;
+      }
+    }
+
+    const teacherId = sessionStorage.getItem('loggedInTeacher');
+    const settings = await getStaffSettings(teacherId);
+    const vacationDays = settings.vacationDays || { annual: 6, used: 0, remaining: 6 };
+    const isCheckIn = action === 'checkIn';
+    const isCheckOut = action === 'checkOut';
+    const isAbsence = action === 'absence';
+    const shiftLabel = shiftId === 'morning' ? 'الوردية الصباحية' : 'وردية العصر';
+    const title = isCheckIn ? `تسجيل الحضور: ${shiftLabel}` : isCheckOut ? `تسجيل الانصراف: ${shiftLabel}` : `تسجيل الغياب: ${shiftLabel}`;
+    const now = new Date();
+    const timeValue = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const annualLeaveOption = isAbsence && shiftId === 'asr' ? `
+      <div class="multi-shift-vacation-option">
+        <label>
+          <input type="checkbox" id="multiShiftAnnualLeave" ${vacationDays.remaining <= 0 ? 'disabled' : ''}>
+          <span>استخدام إجازة سنوية مدفوعة (المتبقي: ${vacationDays.remaining} أيام)</span>
+        </label>
+        ${vacationDays.remaining <= 0 ? '<small>لا يوجد رصيد متبقٍ من الإجازة السنوية.</small>' : '<small>تخصم يوماً من رصيد الإجازة ولا تخصم من الراتب.</small>'}
+      </div>` : '';
+
+    const modal = document.createElement('div');
+    modal.className = 'attendance-modal multi-shift-action-modal';
+    modal.innerHTML = `
+      <div class="modal-overlay" onclick="closeMultiShiftAttendanceModal()"></div>
+      <div class="modal-bottom-sheet">
+        <div class="modal-header">
+          <h3>${title}</h3>
+          <button class="modal-close" onclick="closeMultiShiftAttendanceModal()">×</button>
+        </div>
+        <div class="modal-body">
+          ${isAbsence ? `
+            <label class="multi-shift-field-label" for="multiShiftAbsenceReason">سبب الغياب</label>
+            <textarea id="multiShiftAbsenceReason" class="notes-textarea" placeholder="اكتب سبب الغياب" required></textarea>
+            ${annualLeaveOption}` : `
+            <div class="time-display"><span class="time-value">${new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit', hour12: true })}</span></div>
+            <label class="manual-time-toggle"><input type="checkbox" id="multiShiftManualTime"> تسجيل وقت يدوي</label>
+            <div class="multi-shift-manual-field" id="multiShiftManualField" hidden>
+              <label class="multi-shift-field-label" for="multiShiftTime">الوقت</label>
+              <input type="time" id="multiShiftTime" class="time-input" value="${timeValue}">
+            </div>
+            ${isCheckOut ? '<label class="multi-shift-field-label" for="multiShiftNotes">ملاحظات (اختياري)</label><textarea id="multiShiftNotes" class="notes-textarea" placeholder="ملاحظات الانصراف"></textarea>' : '<label class="multi-shift-field-label" for="multiShiftNotes">ملاحظات (اختياري)</label><textarea id="multiShiftNotes" class="notes-textarea" placeholder="ملاحظات الحضور"></textarea>'}`}
+        </div>
+        <div class="modal-footer">
+          <button class="modal-btn primary" onclick="submitMultiShiftAttendanceAction('${shiftId}', '${action}')">تأكيد</button>
+          <button class="modal-btn secondary" onclick="closeMultiShiftAttendanceModal()">إلغاء</button>
+        </div>
+      </div>`;
+    document.body.appendChild(modal);
+    setTimeout(() => modal.classList.add('show'), 10);
+
+    const manualTimeToggle = document.getElementById('multiShiftManualTime');
+    if (manualTimeToggle) {
+      manualTimeToggle.addEventListener('change', () => {
+        document.getElementById('multiShiftManualField').hidden = !manualTimeToggle.checked;
+      });
+    }
+  };
+
+  window.closeMultiShiftAttendanceModal = function() {
+    const modal = document.querySelector('.multi-shift-action-modal');
+    if (modal) {
+      modal.classList.remove('show');
+      setTimeout(() => modal.remove(), 300);
+    }
+  };
+
+  window.submitMultiShiftAttendanceAction = async function(shiftId, action) {
+    const teacherId = sessionStorage.getItem('loggedInTeacher');
+    const today = new Date();
+    const dateKey = getLocalDateKey(today);
+    const attendanceRef = doc(db, 'teacherAttendance', `${teacherId}_${dateKey}`);
+    const settingsRef = doc(db, 'staffSettings', teacherId);
+
+    try {
+      const [attendanceDoc, settings] = await Promise.all([getDoc(attendanceRef), getStaffSettings(teacherId)]);
+      const attendance = attendanceDoc.exists() ? attendanceDoc.data() : {};
+      const shifts = getShiftRecordsForMode(attendance, settings.workSchedule.shiftMode);
+      const shiftRecord = shifts[shiftId] || {};
+      const prayerTimes = await getTodayPrayerTimes();
+      const times = getMultiShiftScheduleTimes(dateKey, settings, shiftId, prayerTimes);
+      const annualLeave = shiftId === 'asr' && action === 'absence' && document.getElementById('multiShiftAnnualLeave')?.checked;
+      let update = {};
+
+      if (action === 'checkIn' || action === 'checkOut') {
+        const manualTime = document.getElementById('multiShiftManualTime')?.checked;
+        const selectedTime = manualTime ? document.getElementById('multiShiftTime')?.value : '';
+        if (manualTime && !selectedTime) {
+          alert('الرجاء إدخال الوقت');
+          return;
+        }
+        if (action === 'checkIn' && shiftRecord.status && shiftRecord.status !== 'not-registered' && !shiftRecord.checkInTime) {
+          alert('تم تسجيل حالة هذه الوردية مسبقاً.');
+          return;
+        }
+        if (action === 'checkOut' && !shiftRecord.checkInTime) {
+          alert('يجب تسجيل الحضور لهذه الوردية أولاً.');
+          return;
+        }
+        if ((action === 'checkIn' && !times.start) || (action === 'checkOut' && !times.end)) {
+          alert('إعداد وقت بداية أو نهاية الوردية غير مكتمل.');
+          return;
+        }
+        const actualTime = selectedTime
+          ? new Date(`${dateKey}T${selectedTime}:00`)
+          : new Date();
+        const notes = document.getElementById('multiShiftNotes')?.value.trim() || '';
+        if (action === 'checkIn') {
+          const penalty = calculateShiftDeduction(actualTime, times.start, settings.penalties?.latePenalty, 'late');
+          update = {
+            status: 'present',
+            checkInTime: Timestamp.fromDate(actualTime),
+            scheduledStartTime: times.start ? Timestamp.fromDate(times.start) : null,
+            scheduledEndTime: times.end ? Timestamp.fromDate(times.end) : null,
+            checkInNotes: notes,
+            lateMinutes: penalty.minutes,
+            lateDeduction: penalty.deduction
+          };
+        } else {
+          const penalty = calculateShiftDeduction(actualTime, times.end, settings.penalties?.earlyLeavePenalty, 'early');
+          update = {
+            checkOutTime: Timestamp.fromDate(actualTime),
+            scheduledEndTime: times.end ? Timestamp.fromDate(times.end) : null,
+            checkOutNotes: notes,
+            earlyMinutes: penalty.minutes,
+            earlyLeaveDeduction: penalty.deduction
+          };
+        }
+      } else if (action === 'absence') {
+        const reason = document.getElementById('multiShiftAbsenceReason')?.value.trim();
+        if (!reason) {
+          alert('الرجاء كتابة سبب الغياب');
+          return;
+        }
+        if (shiftRecord.checkInTime || (shiftRecord.status && shiftRecord.status !== 'not-registered')) {
+          alert('تم تسجيل حالة هذه الوردية مسبقاً.');
+          return;
+        }
+        const currentVacationDays = settings.vacationDays || { annual: 6, used: 0, remaining: 6 };
+        if (annualLeave && Number(currentVacationDays.remaining) <= 0) {
+          alert('لا يوجد رصيد متبقٍ من الإجازة السنوية.');
+          return;
+        }
+        update = {
+          status: annualLeave ? 'annual-vacation' : 'absent',
+          isAnnualVacation: Boolean(annualLeave),
+          absenceDeduction: annualLeave ? 0 : calculateShiftAbsenceDeduction(settings, shiftId),
+          absentReason: reason,
+          scheduledStartTime: times.start ? Timestamp.fromDate(times.start) : null,
+          scheduledEndTime: times.end ? Timestamp.fromDate(times.end) : null
+        };
+      } else {
+        return;
+      }
+
+      const updatedShift = { ...shiftRecord, ...update, updatedAt: serverTimestamp() };
+      const updatedShifts = { ...shifts, [shiftId]: updatedShift };
+      const batch = writeBatch(db);
+      batch.set(attendanceRef, {
+        teacherId,
+        staffId: teacherId,
+        date: dateKey,
+        shifts: updatedShifts,
+        updatedAt: serverTimestamp()
+      }, { merge: true });
+
+      if (annualLeave) {
+        const vacationDays = settings.vacationDays || { annual: 6, used: 0, remaining: 6 };
+        batch.set(settingsRef, {
+          vacationDays: {
+            ...vacationDays,
+            used: (Number(vacationDays.used) || 0) + 1,
+            remaining: Math.max(0, (Number(vacationDays.remaining) || 0) - 1)
+          },
+          updatedAt: serverTimestamp()
+        }, { merge: true });
+      }
+
+      await batch.commit();
+      firestoreCache.delete(`staffSettings_${teacherId}`);
+      window.closeMultiShiftAttendanceModal();
+      showSuccessAnimation(action === 'absence'
+        ? annualLeave ? 'تم تسجيل الإجازة السنوية المدفوعة لوردية العصر.' : 'تم تسجيل الغياب للوردية.'
+        : action === 'checkIn' ? 'تم تسجيل حضور الوردية.' : 'تم تسجيل انصراف الوردية.');
+      await loadTeacherAttendanceSection(document.getElementById('teacherMainContent'));
+    } catch (error) {
+      console.error('Error saving multi-shift attendance:', error);
+      alert('تعذر حفظ تسجيل الوردية. الرجاء المحاولة مرة أخرى.');
+    }
+  };
+    return `
+      <section class="multi-shift-card ${statusClass}">
+        <div class="multi-shift-card-header">
+          <div>
+            <h2>${label}</h2>
+            <span class="multi-shift-status">${status}</span>
+          </div>
+        </div>
+        <div class="multi-shift-schedule">
+          <div><span>بداية الدوام</span><strong>${formatConfiguredShiftTime(times.start)}</strong></div>
+          <div><span>نهاية الدوام</span><strong>${formatConfiguredShiftTime(times.end)}</strong></div>
+        </div>
+        <div class="multi-shift-actual">
+          <div><span>الحضور</span><strong>${formatAttendanceTime(shiftRecord.checkInTime)}</strong></div>
+          <div><span>الانصراف</span><strong>${formatAttendanceTime(shiftRecord.checkOutTime)}</strong></div>
+        </div>
+        ${shiftRecord.status === 'absent' ? `<p class="multi-shift-note">${escapeAttendanceText(shiftRecord.absentReason || 'تم تسجيل الغياب')}</p>` : ''}
+        ${shiftRecord.isAnnualVacation ? '<p class="multi-shift-note">إجازة مدفوعة، دون خصم من الراتب.</p>' : ''}
+        ${actions}
+      </section>`;
+  }).join('');
+
+  container.innerHTML = `
+    <div class="attendance-page multi-shift-attendance-page">
+      <div class="attendance-header">
+        <h1 class="attendance-title">تسجيل الحضور والانصراف</h1>
+        <div class="attendance-date"><span>${today.toLocaleDateString('ar-SA', { weekday: 'long' })}</span><span class="date-separator">—</span><span>${today.toLocaleDateString('ar-SA')}</span></div>
+      </div>
+      ${settings.workSchedule.shiftMode === 'dual' ? `
+        <div class="vacation-balance-card multi-shift-vacation-balance">
+          <h3 class="vacation-card-title">رصيد الإجازة السنوية لوردية العصر</h3>
+          <div class="vacation-stats">
+            <div class="vacation-stat-item"><div class="stat-content"><div class="stat-label">المخصص</div><div class="stat-value">${vacationDays.annual} أيام</div></div></div>
+            <div class="vacation-stat-item used"><div class="stat-content"><div class="stat-label">المستخدم</div><div class="stat-value">${vacationDays.used} أيام</div></div></div>
+            <div class="vacation-stat-item remaining"><div class="stat-content"><div class="stat-label">المتبقي</div><div class="stat-value">${vacationDays.remaining} أيام</div></div></div>
+          </div>
+          <p class="input-hint">الإجازة السنوية متاحة لوردية العصر فقط، وهي مدفوعة.</p>
+        </div>` : ''}
+      <div class="multi-shift-cards">${shiftCards}</div>
+    </div>`;
 }
 
 // Get teacher attendance status for today
@@ -13222,10 +14142,10 @@ window.bulkApprovePenalties = async function() {
     
     // Process each penalty
     for (const penaltyKey of window._bulkPenaltySelections) {
-      const [staffId, date, type] = penaltyKey.split('|');
+      const [staffId, date, type, shiftId] = penaltyKey.split('|');
       
       try {
-        await updatePenaltyStatusSilent(staffId, date, type, 'approved');
+        await updatePenaltyStatusSilent(staffId, date, type, 'approved', shiftId || null);
         successCount++;
       } catch (error) {
         console.error(`Failed to approve penalty ${penaltyKey}:`, error);
@@ -13273,10 +14193,10 @@ window.bulkPardonPenalties = async function() {
     
     // Process each penalty
     for (const penaltyKey of window._bulkPenaltySelections) {
-      const [staffId, date, type] = penaltyKey.split('|');
+      const [staffId, date, type, shiftId] = penaltyKey.split('|');
       
       try {
-        await updatePenaltyStatusSilent(staffId, date, type, 'pardoned');
+        await updatePenaltyStatusSilent(staffId, date, type, 'pardoned', shiftId || null);
         successCount++;
       } catch (error) {
         console.error(`Failed to pardon penalty ${penaltyKey}:`, error);
@@ -13306,7 +14226,7 @@ window.bulkPardonPenalties = async function() {
 /**
  * Update penalty status silently (without UI feedback)
  */
-async function updatePenaltyStatusSilent(staffId, date, type, status) {
+async function updatePenaltyStatusSilent(staffId, date, type, status, shiftId = null) {
   const docRef = doc(db, 'teacherAttendance', `${staffId}_${date}`);
   
   const docSnap = await getDoc(docRef);
@@ -13315,41 +14235,27 @@ async function updatePenaltyStatusSilent(staffId, date, type, status) {
   }
   
   const currentData = docSnap.data();
+  const penaltyData = shiftId ? currentData.shifts?.[shiftId] : currentData;
+  if (!penaltyData) throw new Error('Shift record not found');
   const updateData = {};
-  
-  if (type === 'late') {
-    updateData.lateApprovalStatus = status;
-    if (status === 'pardoned') {
-      if (!currentData.lateDeductionOriginal && currentData.lateDeduction > 0) {
-        updateData.lateDeductionOriginal = currentData.lateDeduction;
-      }
-      updateData.lateDeduction = 0;
-    } else if (status === 'approved' && currentData.lateDeductionOriginal) {
-      updateData.lateDeduction = currentData.lateDeductionOriginal;
-      updateData.lateDeductionOriginal = null;
-    }
-  } else if (type === 'earlyLeave') {
-    updateData.earlyLeaveApprovalStatus = status;
-    if (status === 'pardoned') {
-      if (!currentData.earlyLeaveDeductionOriginal && currentData.earlyLeaveDeduction > 0) {
-        updateData.earlyLeaveDeductionOriginal = currentData.earlyLeaveDeduction;
-      }
-      updateData.earlyLeaveDeduction = 0;
-    } else if (status === 'approved' && currentData.earlyLeaveDeductionOriginal) {
-      updateData.earlyLeaveDeduction = currentData.earlyLeaveDeductionOriginal;
-      updateData.earlyLeaveDeductionOriginal = null;
-    }
-  } else if (type === 'absence') {
-    updateData.absenceApprovalStatus = status;
-    if (status === 'pardoned') {
-      if (!currentData.absenceDeductionOriginal && currentData.absenceDeduction > 0) {
-        updateData.absenceDeductionOriginal = currentData.absenceDeduction;
-      }
-      updateData.absenceDeduction = 0;
-    } else if (status === 'approved' && currentData.absenceDeductionOriginal) {
-      updateData.absenceDeduction = currentData.absenceDeductionOriginal;
-      updateData.absenceDeductionOriginal = null;
-    }
+
+  const fields = {
+    late: { amount: 'lateDeduction', original: 'lateDeductionOriginal', approval: 'lateApprovalStatus' },
+    earlyLeave: { amount: 'earlyLeaveDeduction', original: 'earlyLeaveDeductionOriginal', approval: 'earlyLeaveApprovalStatus' },
+    absence: { amount: 'absenceDeduction', original: 'absenceDeductionOriginal', approval: 'absenceApprovalStatus' }
+  }[type];
+  if (!fields) throw new Error('Unknown penalty type');
+
+  const fieldPrefix = shiftId ? `shifts.${shiftId}.` : '';
+  const amount = Number(penaltyData[fields.amount]) || 0;
+  const originalAmount = Number(penaltyData[fields.original]) || 0;
+  updateData[`${fieldPrefix}${fields.approval}`] = status;
+  if (status === 'pardoned') {
+    if (!originalAmount && amount > 0) updateData[`${fieldPrefix}${fields.original}`] = amount;
+    updateData[`${fieldPrefix}${fields.amount}`] = 0;
+  } else if (status === 'approved' && originalAmount > 0) {
+    updateData[`${fieldPrefix}${fields.amount}`] = originalAmount;
+    updateData[`${fieldPrefix}${fields.original}`] = null;
   }
   
   updateData.updatedAt = serverTimestamp();

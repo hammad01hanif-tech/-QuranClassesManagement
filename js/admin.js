@@ -14673,10 +14673,23 @@ window.loadStaffAttendanceData = async function() {
   
   // Fetch staff settings for salary
   let salary = 3000; // Default
+  let salaryDisplay = '3000 ريال';
   try {
     const settingsDoc = await getDoc(doc(db, 'staffSettings', staffId));
     if (settingsDoc.exists()) {
-      salary = settingsDoc.data().salary?.monthlySalary || 3000;
+      const settings = settingsDoc.data();
+      if (settings.workSchedule?.shiftMode === 'dual') {
+        const morningSalary = Number(settings.salary?.shiftSalaries?.morning) || 0;
+        const asrSalary = Number(settings.salary?.shiftSalaries?.asr ?? settings.salary?.monthlySalary) || 0;
+        salary = morningSalary + asrSalary;
+        salaryDisplay = `الصباح ${morningSalary.toLocaleString('ar-SA')} · العصر ${asrSalary.toLocaleString('ar-SA')} ريال`;
+      } else if (settings.workSchedule?.shiftMode === 'morning') {
+        salary = Number(settings.salary?.shiftSalaries?.morning ?? settings.salary?.monthlySalary) || 3000;
+        salaryDisplay = `${salary.toLocaleString('ar-SA')} ريال · صباحي`;
+      } else {
+        salary = settings.salary?.monthlySalary || 3000;
+        salaryDisplay = `${salary.toLocaleString('ar-SA')} ريال`;
+      }
     }
   } catch (error) {
     console.error('Error fetching salary:', error);
@@ -14685,7 +14698,7 @@ window.loadStaffAttendanceData = async function() {
   // Update staff settings card
   document.getElementById('staffNameDisplay').textContent = staffName;
   document.getElementById('staffRoleDisplay').textContent = roleText;
-  document.getElementById('staffSalaryDisplay').textContent = `${salary} ريال`;
+  document.getElementById('staffSalaryDisplay').textContent = salaryDisplay;
   document.getElementById('staffInfoCard').style.display = 'flex';
   
   // Store current staff ID globally
@@ -14773,7 +14786,7 @@ window.viewStaffAttendanceReport = async function() {
 };
 
 // Show Penalty Action Sheet (for approving/pardoning penalties)
-window.showPenaltyActionSheet = function(staffId, date, type) {
+window.showPenaltyActionSheet = function(staffId, date, type, shiftId = null) {
   // ✅ Don't show if bulk selection mode is active
   if (window._bulkSelectionModeActive) {
     console.log('⚠️ Bulk selection mode is active, ignoring penalty action sheet');
@@ -14796,16 +14809,17 @@ window.showPenaltyActionSheet = function(staffId, date, type) {
   if (type === 'late') title = 'خصمية التأخير';
   else if (type === 'earlyLeave') title = 'خصمية الخروج المبكر';
   else if (type === 'absence') title = 'خصمية الغياب';
+  if (shiftId) title += shiftId === 'morning' ? ' · الصباح' : ' · العصر';
   
   sheet.innerHTML = `
     <div class="sheet-handle"></div>
     <h3 class="sheet-title">${title}</h3>
     <div class="sheet-options">
-      <button class="sheet-option-btn approve" onclick="window.updatePenaltyStatus('${staffId}', '${date}', '${type}', 'approved')">
+      <button class="sheet-option-btn approve" onclick="window.updatePenaltyStatus('${staffId}', '${date}', '${type}', 'approved', '${shiftId || ''}')">
         <span class="sheet-option-icon">✅</span>
         <span class="sheet-option-text">اعتماد الخصم</span>
       </button>
-      <button class="sheet-option-btn pardon" onclick="window.updatePenaltyStatus('${staffId}', '${date}', '${type}', 'pardoned')">
+      <button class="sheet-option-btn pardon" onclick="window.updatePenaltyStatus('${staffId}', '${date}', '${type}', 'pardoned', '${shiftId || ''}')">
         <span class="sheet-option-icon">🙏</span>
         <span class="sheet-option-text">سماح (إلغاء الخصم)</span>
       </button>
@@ -14843,7 +14857,7 @@ window.closePenaltyActionSheet = function() {
 };
 
 // Update Penalty Status (Approve/Pardon)
-window.updatePenaltyStatus = async function(staffId, date, type, status) {
+window.updatePenaltyStatus = async function(staffId, date, type, status, shiftId = null) {
   try {
     const docRef = doc(db, 'teacherAttendance', `${staffId}_${date}`);
     
@@ -14856,48 +14870,31 @@ window.updatePenaltyStatus = async function(staffId, date, type, status) {
     
     const currentData = docSnap.data();
     const updateData = {};
-    
-    if (type === 'late') {
-      updateData.lateApprovalStatus = status;
-      if (status === 'pardoned') {
-        // ✅ حفظ القيمة الأصلية قبل جعلها صفر
-        if (!currentData.lateDeductionOriginal && currentData.lateDeduction > 0) {
-          updateData.lateDeductionOriginal = currentData.lateDeduction;
-        }
-        updateData.lateDeduction = 0;
-        console.log('🙏 Late penalty pardoned: Original', currentData.lateDeduction, 'SAR');
-      } else if (status === 'approved' && currentData.lateDeductionOriginal) {
-        // ✅ إعادة الخصمية الأصلية عند الاعتماد
-        updateData.lateDeduction = currentData.lateDeductionOriginal;
-        updateData.lateDeductionOriginal = null; // حذف القيمة المحفوظة
-        console.log('✅ Late penalty approved: Restored', updateData.lateDeduction, 'SAR');
+    const penaltyFields = {
+      late: { amount: 'lateDeduction', original: 'lateDeductionOriginal', approval: 'lateApprovalStatus' },
+      earlyLeave: { amount: 'earlyLeaveDeduction', original: 'earlyLeaveDeductionOriginal', approval: 'earlyLeaveApprovalStatus' },
+      absence: { amount: 'absenceDeduction', original: 'absenceDeductionOriginal', approval: 'absenceApprovalStatus' }
+    }[type];
+    if (!penaltyFields) return;
+
+    const shiftData = shiftId ? currentData.shifts?.[shiftId] : currentData;
+    if (!shiftData) {
+      alert('⚠️ سجل الوردية غير موجود');
+      return;
+    }
+    const fieldPrefix = shiftId ? `shifts.${shiftId}.` : '';
+    const amount = Number(shiftData[penaltyFields.amount]) || 0;
+    const originalAmount = Number(shiftData[penaltyFields.original]) || 0;
+    updateData[`${fieldPrefix}${penaltyFields.approval}`] = status;
+
+    if (status === 'pardoned') {
+      if (!originalAmount && amount > 0) {
+        updateData[`${fieldPrefix}${penaltyFields.original}`] = amount;
       }
-    } else if (type === 'earlyLeave') {
-      updateData.earlyLeaveApprovalStatus = status;
-      if (status === 'pardoned') {
-        if (!currentData.earlyLeaveDeductionOriginal && currentData.earlyLeaveDeduction > 0) {
-          updateData.earlyLeaveDeductionOriginal = currentData.earlyLeaveDeduction;
-        }
-        updateData.earlyLeaveDeduction = 0;
-        console.log('🙏 Early leave penalty pardoned: Original', currentData.earlyLeaveDeduction, 'SAR');
-      } else if (status === 'approved' && currentData.earlyLeaveDeductionOriginal) {
-        updateData.earlyLeaveDeduction = currentData.earlyLeaveDeductionOriginal;
-        updateData.earlyLeaveDeductionOriginal = null;
-        console.log('✅ Early leave penalty approved: Restored', updateData.earlyLeaveDeduction, 'SAR');
-      }
-    } else if (type === 'absence') {
-      updateData.absenceApprovalStatus = status;
-      if (status === 'pardoned') {
-        if (!currentData.absenceDeductionOriginal && currentData.absenceDeduction > 0) {
-          updateData.absenceDeductionOriginal = currentData.absenceDeduction;
-        }
-        updateData.absenceDeduction = 0;
-        console.log('🙏 Absence penalty pardoned: Original', currentData.absenceDeduction, 'SAR');
-      } else if (status === 'approved' && currentData.absenceDeductionOriginal) {
-        updateData.absenceDeduction = currentData.absenceDeductionOriginal;
-        updateData.absenceDeductionOriginal = null;
-        console.log('✅ Absence penalty approved: Restored', updateData.absenceDeduction, 'SAR');
-      }
+      updateData[`${fieldPrefix}${penaltyFields.amount}`] = 0;
+    } else if (status === 'approved' && originalAmount > 0) {
+      updateData[`${fieldPrefix}${penaltyFields.amount}`] = originalAmount;
+      updateData[`${fieldPrefix}${penaltyFields.original}`] = null;
     }
     
     updateData.updatedAt = serverTimestamp();
@@ -15000,7 +14997,7 @@ window.openStaffSettingsModal = async function(staffId) {
           <!-- Form -->
           <form id="staffSettingsForm" class="settings-form">
             <!-- القسم 1: الراتب الشهري -->
-            <div class="settings-section">
+            <div class="settings-section" id="legacySalarySettings">
               <div class="section-header-icon">
                 <span class="section-icon">💰</span>
                 <h4 class="section-title">الراتب الشهري</h4>
@@ -15015,11 +15012,59 @@ window.openStaffSettingsModal = async function(staffId) {
               </div>
             </div>
             
-            <!-- القسم 2: أوقات الدوام -->
+            <!-- القسم 2: نمط الدوام -->
             <div class="settings-section">
               <div class="section-header-icon">
+                <span class="section-icon">🗓</span>
+                <h4 class="section-title">نمط الدوام</h4>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="attendanceShiftMode">الورديات المفعّلة لهذا الموظف</label>
+                <select id="attendanceShiftMode" class="form-input" onchange="toggleAttendanceShiftSettings()">
+                  <option value="legacy" ${(settings.workSchedule?.shiftMode || 'legacy') === 'legacy' ? 'selected' : ''}>الجدول الحالي دون تغيير</option>
+                  <option value="morning" ${settings.workSchedule?.shiftMode === 'morning' ? 'selected' : ''}>وردية صباحية فقط</option>
+                  <option value="dual" ${settings.workSchedule?.shiftMode === 'dual' ? 'selected' : ''}>وردية صباحية ووردية عصر</option>
+                </select>
+                <p class="input-hint">لن تتغير صفحة المعلم أو تقريره إلا عند تفعيل وردية صباحية له.</p>
+              </div>
+              <div id="shiftSalarySettings" hidden>
+                <div class="form-group-row">
+                  <div class="form-group">
+                    <label class="form-label" for="morningShiftSalary">الراتب الشهري للوردية الصباحية (ريال)</label>
+                    <input type="number" id="morningShiftSalary" class="form-input" value="${settings.salary?.shiftSalaries?.morning ?? ''}" min="0" step="100">
+                  </div>
+                  <div class="form-group" id="asrShiftSalaryField">
+                    <label class="form-label" for="asrShiftSalary">الراتب الشهري لوردية العصر (ريال)</label>
+                    <input type="number" id="asrShiftSalary" class="form-input" value="${settings.salary?.shiftSalaries?.asr ?? settings.salary?.monthlySalary ?? ''}" min="0" step="100">
+                  </div>
+                </div>
+                <p class="input-hint">تُحسب الخصميات والرواتب المتوقعة لكل وردية بناءً على راتبها المستقل.</p>
+              </div>
+            </div>
+
+            <div class="settings-section" id="morningShiftSettings" hidden>
+              <div class="section-header-icon">
+                <span class="section-icon">🌅</span>
+                <h4 class="section-title">إعدادات الوردية الصباحية</h4>
+              </div>
+              <div class="form-group-row">
+                <div class="form-group">
+                  <label class="form-label" for="morningShiftStart">بداية الوردية الصباحية</label>
+                  <input type="time" id="morningShiftStart" class="form-input" value="${settings.workSchedule?.morningShift?.startTime || ''}">
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="morningShiftEnd">نهاية الوردية الصباحية</label>
+                  <input type="time" id="morningShiftEnd" class="form-input" value="${settings.workSchedule?.morningShift?.endTime || ''}">
+                </div>
+              </div>
+              <p class="input-hint">تُستخدم هذه الأوقات لحساب التأخير والخروج المبكر في الصباح فقط.</p>
+            </div>
+
+            <!-- القسم 3: أوقات الجدول الحالي أو وردية العصر -->
+            <div class="settings-section" id="asrShiftSettings">
+              <div class="section-header-icon">
                 <span class="section-icon">⏰</span>
-                <h4 class="section-title">أوقات الدوام</h4>
+                <h4 class="section-title" id="asrShiftSettingsTitle">أوقات الدوام</h4>
               </div>
               
               <div class="schedule-setting-block">
@@ -15182,7 +15227,9 @@ window.openStaffSettingsModal = async function(staffId) {
               
               <div class="calculation-preview">
                 <div class="preview-label">الخصم المتوقع لكل يوم غياب:</div>
-                <div class="preview-value" id="absenceDeductionPreview">${Math.round(((settings.salary && typeof settings.salary === 'object') ? (settings.salary.monthlySalary || 3000) : (settings.salary || 3000)) / 30)} ريال</div>
+                <div class="preview-value" id="absenceDeductionPreview">${settings.workSchedule?.shiftMode === 'dual'
+                  ? `الصباح: ${Math.round((settings.salary?.shiftSalaries?.morning || 0) / 30)} ريال · العصر: ${Math.round((settings.salary?.shiftSalaries?.asr ?? settings.salary?.monthlySalary ?? 3000) / 30)} ريال`
+                  : `${Math.round(((settings.salary && typeof settings.salary === 'object') ? (settings.salary.monthlySalary || 3000) : (settings.salary || 3000)) / 30)} ريال`}</div>
               </div>
             </div>
             
@@ -15409,18 +15456,72 @@ window.openStaffSettingsModal = async function(staffId) {
     document.body.appendChild(modal);
     setTimeout(() => modal.classList.add('show'), 10);
     window.toggleStaffScheduleFields();
+    window.toggleAttendanceShiftSettings();
     
     // Update absence deduction preview when salary changes
-    const salaryInput = document.getElementById('monthlySalary');
-    salaryInput.addEventListener('input', () => {
-      const salary = parseFloat(salaryInput.value) || 3000;
-      const absenceDeduction = Math.round(salary / 30);
-      document.getElementById('absenceDeductionPreview').textContent = absenceDeduction + ' ريال';
+    ['monthlySalary', 'morningShiftSalary', 'asrShiftSalary'].forEach(inputId => {
+      document.getElementById(inputId)?.addEventListener('input', window.updateStaffAbsencePreview);
     });
     
   } catch (error) {
     console.error('Error opening staff settings modal:', error);
     alert('حدث خطأ في فتح الإعدادات: ' + error.message);
+  }
+};
+
+window.toggleAttendanceShiftSettings = function() {
+  const mode = document.getElementById('attendanceShiftMode')?.value || 'legacy';
+  const legacySalarySettings = document.getElementById('legacySalarySettings');
+  const shiftSalarySettings = document.getElementById('shiftSalarySettings');
+  const morningShiftSalary = document.getElementById('morningShiftSalary');
+  const asrShiftSalaryField = document.getElementById('asrShiftSalaryField');
+  const asrShiftSalary = document.getElementById('asrShiftSalary');
+  const morningSettings = document.getElementById('morningShiftSettings');
+  const asrSettings = document.getElementById('asrShiftSettings');
+  const morningStart = document.getElementById('morningShiftStart');
+  const morningEnd = document.getElementById('morningShiftEnd');
+  const asrTitle = document.getElementById('asrShiftSettingsTitle');
+  if (!morningSettings || !asrSettings || !morningStart || !morningEnd) return;
+
+  const hasMorning = mode === 'morning' || mode === 'dual';
+  const hasAsr = mode === 'legacy' || mode === 'dual';
+  if (legacySalarySettings) legacySalarySettings.hidden = mode !== 'legacy';
+  if (shiftSalarySettings) shiftSalarySettings.hidden = mode === 'legacy';
+  if (morningShiftSalary) {
+    morningShiftSalary.disabled = !hasMorning;
+    morningShiftSalary.required = hasMorning;
+  }
+  if (asrShiftSalaryField) asrShiftSalaryField.hidden = mode !== 'dual';
+  if (asrShiftSalary) {
+    asrShiftSalary.disabled = mode !== 'dual';
+    asrShiftSalary.required = mode === 'dual';
+  }
+  morningSettings.hidden = !hasMorning;
+  asrSettings.hidden = !hasAsr;
+  morningStart.disabled = !hasMorning;
+  morningEnd.disabled = !hasMorning;
+  morningStart.required = hasMorning;
+  morningEnd.required = hasMorning;
+  if (asrTitle) {
+    asrTitle.textContent = mode === 'dual' ? 'إعدادات وردية العصر' : 'أوقات الدوام';
+  }
+  window.toggleStaffScheduleFields();
+  window.updateStaffAbsencePreview?.();
+};
+
+window.updateStaffAbsencePreview = function() {
+  const preview = document.getElementById('absenceDeductionPreview');
+  if (!preview) return;
+  const mode = document.getElementById('attendanceShiftMode')?.value || 'legacy';
+  const legacySalary = Number(document.getElementById('monthlySalary')?.value) || 3000;
+  const morningSalary = Number(document.getElementById('morningShiftSalary')?.value) || 0;
+  const asrSalaryInput = document.getElementById('asrShiftSalary')?.value;
+  const asrSalary = asrSalaryInput === '' || asrSalaryInput === undefined ? legacySalary : Number(asrSalaryInput);
+  if (mode === 'dual') {
+    preview.textContent = `الصباح: ${Math.round(morningSalary / 30)} ريال · العصر: ${Math.round(asrSalary / 30)} ريال`;
+  } else {
+    const salary = mode === 'morning' ? morningSalary : legacySalary;
+    preview.textContent = `${Math.round(salary / 30)} ريال`;
   }
 };
 
@@ -15755,14 +15856,66 @@ window.saveStaffSettings = async function(staffId, staffName) {
     btn.disabled = true;
     btnSpinner.style.display = 'inline-block';
     btnText.style.display = 'none';
+
+    const shiftMode = document.getElementById('attendanceShiftMode').value;
+    if (shiftMode !== 'legacy' && !document.getElementById('morningShiftSalary').value) {
+      alert('يرجى إدخال الراتب الشهري للوردية الصباحية.');
+      return;
+    }
+    if (shiftMode === 'dual' && !document.getElementById('asrShiftSalary').value) {
+      alert('يرجى إدخال الراتب الشهري لوردية العصر.');
+      return;
+    }
+    if ((shiftMode === 'morning' || shiftMode === 'dual') &&
+        (!document.getElementById('morningShiftStart').value || !document.getElementById('morningShiftEnd').value)) {
+      alert('يرجى تحديد وقت بداية ونهاية الوردية الصباحية.');
+      return;
+    }
+    if ((shiftMode === 'morning' || shiftMode === 'dual') &&
+        document.getElementById('morningShiftEnd').value <= document.getElementById('morningShiftStart').value) {
+      alert('يجب أن يكون وقت نهاية الوردية الصباحية بعد وقت بدايتها.');
+      return;
+    }
     
     // Collect form data (matching Firestore structure)
+    const monthlySalary = shiftMode === 'legacy'
+      ? Number(document.getElementById('monthlySalary').value) || 3000
+      : shiftMode === 'dual'
+        ? Number(document.getElementById('asrShiftSalary').value)
+        : Number(document.getElementById('morningShiftSalary').value);
     const settingsData = {
       salary: {
-        monthlySalary: parseFloat(document.getElementById('monthlySalary').value) || 3000,
-        currency: 'SAR'
+        monthlySalary,
+        currency: 'SAR',
+        shiftSalaries: {
+          morning: document.getElementById('morningShiftSalary').value === ''
+            ? null
+            : Number(document.getElementById('morningShiftSalary').value),
+          asr: document.getElementById('asrShiftSalary').value === ''
+            ? null
+            : Number(document.getElementById('asrShiftSalary').value)
+        }
       },
       workSchedule: {
+        shiftMode,
+        morningShift: {
+          startTime: document.getElementById('morningShiftStart').value || null,
+          endTime: document.getElementById('morningShiftEnd').value || null
+        },
+        asrShift: {
+          startTimeMode: document.getElementById('shiftStartMode').value,
+          minutesAfterAsr: Number(document.getElementById('minutesAfterAsr').value),
+          fixedStartTime: document.getElementById('fixedStartTime').value || null,
+          endTimeMode: document.getElementById('shiftEndMode').value,
+          endPrayer: document.getElementById('endPrayer').value,
+          minutesAfterIsha: document.getElementById('endPrayer').value === 'isha'
+            ? Number(document.getElementById('minutesAfterEndPrayer').value)
+            : Number(document.getElementById('minutesAfterEndPrayer').dataset.ishaMinutes),
+          minutesAfterMaghrib: document.getElementById('endPrayer').value === 'maghrib'
+            ? Number(document.getElementById('minutesAfterEndPrayer').value)
+            : Number(document.getElementById('minutesAfterEndPrayer').dataset.maghribMinutes),
+          fixedEndTime: document.getElementById('fixedEndTime').value || null
+        },
         startTimeMode: document.getElementById('shiftStartMode').value,
         minutesAfterAsr: Number(document.getElementById('minutesAfterAsr').value),
         fixedStartTime: document.getElementById('fixedStartTime').value || null,
@@ -15843,6 +15996,7 @@ window.saveStaffSettings = async function(staffId, staffName) {
       window.firestoreCache.delete(cacheKey);
       console.log('🗑️ Cleared cache for:', cacheKey);
     }
+    window.clearStaffSettingsCache?.(staffId);
     
     // Close modal
     closeStaffSettingsModal();

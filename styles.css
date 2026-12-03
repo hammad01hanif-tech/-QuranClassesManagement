@@ -9139,6 +9139,362 @@ details[open] > summary {
   margin-bottom: 20px;
 }
 
+.multi-shift-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 16px;
+  margin-top: 20px;
+}
+
+.multi-shift-card {
+  min-width: 0;
+  padding: 20px;
+  background: #fff;
+  border: 1px solid #dbe3ec;
+  border-top: 4px solid #64748b;
+  border-radius: 12px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+}
+
+.multi-shift-card.in-progress { border-top-color: #0284c7; }
+.multi-shift-card.complete { border-top-color: #16a34a; }
+.multi-shift-card.absent { border-top-color: #dc2626; }
+.multi-shift-card.annual-vacation { border-top-color: #ca8a04; }
+
+.multi-shift-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.multi-shift-card-header h2 {
+  margin: 0 0 6px;
+  color: #0f172a;
+  font-size: 19px;
+}
+
+.multi-shift-status {
+  color: #64748b;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.multi-shift-schedule,
+.multi-shift-actual {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.multi-shift-schedule > div,
+.multi-shift-actual > div {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 11px 12px;
+  background: #f8fafc;
+  border-radius: 8px;
+}
+
+.multi-shift-schedule span,
+.multi-shift-actual span {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.multi-shift-schedule strong,
+.multi-shift-actual strong {
+  color: #0f172a;
+  font-size: 15px;
+  direction: ltr;
+  text-align: right;
+}
+
+.multi-shift-actual { margin-top: 10px; }
+
+.multi-shift-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.multi-shift-actions .attendance-btn,
+.multi-shift-card > .attendance-btn {
+  min-width: 0;
+  padding: 12px;
+  border-radius: 8px;
+  font-size: 14px;
+  box-shadow: none;
+}
+
+.multi-shift-card > .attendance-btn { margin-top: 16px; }
+
+.multi-shift-note {
+  margin: 14px 0 0;
+  color: #475569;
+  font-size: 13px;
+}
+
+.multi-shift-vacation-balance {
+  margin-top: 16px;
+}
+
+.multi-shift-report-title {
+  margin: 0 0 14px;
+  color: #0f172a;
+  font-size: 18px;
+}
+
+.multi-shift-report-table {
+  min-width: 980px;
+}
+
+.multi-shift-report-table th {
+  white-space: normal;
+  line-height: 1.5;
+}
+
+.multi-report-time-cell,
+.multi-report-detail-cell,
+.multi-report-total-cell {
+  min-width: 100px;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.multi-report-time-cell {
+  direction: rtl;
+  white-space: nowrap;
+}
+
+.multi-report-detail-cell {
+  color: #475569;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.multi-report-penalty-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 3px 2px;
+  padding: 4px 7px;
+  color: #075985;
+  background: #e0f2fe;
+  border: 1px solid #7dd3fc;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.multi-report-penalty-action:hover { background: #bae6fd; }
+
+.multi-report-edit-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 3px 2px;
+  padding: 4px 8px;
+  color: #166534;
+  background: #f0fdf4;
+  border: 1px solid #86efac;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.multi-report-edit-action:hover { background: #dcfce7; }
+
+.multi-report-total-cell {
+  color: #0f172a;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.multi-shift-report-mobile { display: none; }
+
+.multi-report-mobile-day {
+  padding: 14px;
+  margin-bottom: 12px;
+  background: #fff;
+  border: 1px solid #dbe3ec;
+  border-radius: 10px;
+}
+
+.multi-report-mobile-day > header,
+.multi-report-mobile-day > header > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.multi-report-mobile-day > header {
+  padding-bottom: 10px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.multi-report-mobile-day > header > div { justify-content: flex-start; }
+.multi-report-mobile-day > header span { color: #64748b; font-size: 12px; }
+.multi-report-mobile-day > header b { color: #0f172a; font-size: 12px; }
+
+.multi-report-mobile-shifts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 10px;
+  padding-top: 10px;
+}
+
+.multi-report-mobile-shift {
+  min-width: 0;
+  padding: 10px;
+  background: #f8fafc;
+  border-radius: 8px;
+}
+
+.multi-report-mobile-shift h4 { margin: 0 0 8px; color: #334155; font-size: 13px; }
+.multi-report-mobile-shift p { margin: 8px 0 0; color: #475569; font-size: 12px; }
+.multi-report-mobile-times { display: grid; gap: 6px; }
+.multi-report-mobile-times > div { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+.multi-report-mobile-times span { color: #64748b; }
+.multi-report-mobile-times strong { color: #0f172a; text-align: left; }
+
+@media (max-width: 760px) {
+  .multi-shift-report-table-wrapper { display: none; }
+  .multi-shift-report-mobile { display: block; }
+  .multi-shift-report-title { font-size: 16px; }
+}
+
+.multi-shift-field-label {
+  display: block;
+  margin: 14px 0 8px;
+  color: #334155;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.shift-salary-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+  margin: 0 0 14px;
+}
+
+.shift-salary-summary-card {
+  min-width: 0;
+  padding: 14px;
+  background: #f8fafc;
+  border: 1px solid #dbe3ec;
+  border-radius: 10px;
+}
+
+.shift-salary-summary-card h4 {
+  margin: 0 0 10px;
+  color: #0f172a;
+  font-size: 14px;
+}
+
+.shift-salary-summary-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 0;
+  color: #475569;
+  font-size: 12px;
+}
+
+.shift-salary-summary-line.expected {
+  padding-top: 10px;
+  border-top: 1px solid #cbd5e1;
+  color: #166534;
+  font-weight: 700;
+}
+
+.shift-salary-private-value {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #0f172a;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.shift-salary-toggle {
+  padding: 3px 7px;
+  color: #475569;
+  background: transparent;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.penalty-shift-breakdown {
+  margin-top: 16px;
+  padding: 14px;
+  background: #f8fafc;
+  border: 1px solid #dbe3ec;
+  border-radius: 10px;
+}
+
+.penalty-shift-breakdown h4 {
+  margin: 0 0 10px;
+  color: #0f172a;
+  font-size: 14px;
+}
+
+.penalty-shift-breakdown-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 9px 0;
+  color: #475569;
+  font-size: 12px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.penalty-shift-breakdown-row strong { color: #0f172a; }
+.penalty-shift-breakdown-row b { margin-right: auto; color: #0f172a; }
+
+.multi-shift-vacation-option {
+  margin-top: 18px;
+  padding: 14px;
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  border-radius: 8px;
+}
+
+.multi-shift-vacation-option label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: #713f12;
+  font-weight: 600;
+}
+
+.multi-shift-vacation-option small {
+  display: block;
+  margin: 8px 26px 0 0;
+  color: #854d0e;
+}
+
+.multi-shift-manual-field[hidden] { display: none; }
+
+@media (max-width: 600px) {
+  .multi-shift-card { padding: 16px; }
+  .multi-shift-actions { grid-template-columns: 1fr; }
+  .multi-shift-vacation-balance .vacation-stats { grid-template-columns: 1fr; }
+}
+
 .attendance-btn {
   width: 100%;
   padding: 18px 24px;
