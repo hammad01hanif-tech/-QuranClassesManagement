@@ -156,6 +156,23 @@ body {
 .pledge-modal-backdrop { position: absolute; inset: 0; background: rgba(21, 35, 48, .42); }
 .pledge-modal-dialog { position: relative; width: min(620px, 100%); max-height: min(720px, 90vh); overflow-y: auto; padding: 22px; border-radius: 10px; background: #fff; box-shadow: 0 18px 55px rgba(13, 31, 47, .2); animation: pledgeModalIn .2s ease both; }
 @keyframes pledgeModalIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+.student-output-sheet-overlay { position: fixed; inset: 0; z-index: 10080; display: flex; align-items: flex-end; justify-content: center; background: rgba(20, 35, 48, .42); }
+.student-output-sheet { width: min(520px, 100%); box-sizing: border-box; padding: 20px 18px calc(18px + env(safe-area-inset-bottom)); border-radius: 14px 14px 0 0; background: #fff; box-shadow: 0 -18px 55px rgba(13, 31, 47, .18); text-align: right; animation: pledgeModalIn .18s ease both; }
+.student-output-sheet-close { float: left; min-height: 34px; padding: 7px 10px; border: 1px solid #dbe3e6; border-radius: 6px; background: #fff; color: #5a6b74; font: inherit; font-size: 12px; cursor: pointer; }
+.student-output-sheet h3 { margin: 2px 0 6px; color: #233746; font-size: 18px; }
+.student-output-sheet p { margin: 0 0 16px; color: #718089; font-size: 13px; }
+.student-output-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.student-output-action, .student-output-reset { min-height: 44px; border-radius: 7px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.student-output-action { border: 1px solid #1f6f78; background: #1f6f78; color: #fff; }
+.student-output-secondary { border-color: #d7e0e2; background: #fff; color: #425860; }
+.student-output-reset { width: 100%; margin-top: 8px; border: 1px solid #e3e7e9; background: #f7f9f9; color: #5a6b74; }
+@media (min-width: 701px) {
+  .student-output-sheet-overlay { align-items: center; padding: 16px; }
+  .student-output-sheet { border-radius: 10px; padding: 22px; }
+}
+@media (max-width: 600px) {
+  .student-output-actions { grid-template-columns: 1fr; }
+}
 .pledge-modal-close { position: absolute; top: 10px; left: 12px; width: 32px; height: 32px; border: 0; border-radius: 6px; background: #eef2f4; color: #526372; font-size: 22px; cursor: pointer; }
 .pledge-modal-dialog h3 { margin: 0 0 18px; color: #233746; }
 .pledge-details-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }

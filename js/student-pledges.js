@@ -207,7 +207,57 @@ function openWarningWhatsApp(record) {
     setStatus('لا يوجد رقم ولي أمر مسجل لهذا الطالب.', 'error');
     return;
   }
-  window.open(`https://wa.me/${phone}?text=${encodeURIComponent(record.messageContent)}`, '_blank');
+  const whatsappUrl = `https://wa.me/${phone}?text=${encodeURIComponent(record.messageContent)}`;
+  if (isAppleMobileDevice()) window.location.assign(whatsappUrl);
+  else window.open(whatsappUrl, '_blank');
+}
+
+function closeStudentOutputSheet() {
+  document.getElementById('studentOutputActionSheet')?.remove();
+}
+
+function showStudentOutputActionSheet({ title, subtitle, record, type }) {
+  closeStudentOutputSheet();
+  const sheet = document.createElement('div');
+  sheet.id = 'studentOutputActionSheet';
+  sheet.className = 'student-output-sheet-overlay';
+  sheet.innerHTML = `
+    <section class="student-output-sheet" role="dialog" aria-modal="true" aria-label="خيارات الإرسال" dir="rtl">
+      <button class="student-output-sheet-close" type="button" aria-label="إغلاق">إغلاق</button>
+      <h3>${escapeHtml(title)}</h3>
+      <p>${escapeHtml(subtitle)}</p>
+      <div class="student-output-actions">
+        ${type === 'pledge'
+          ? '<button class="student-output-action" type="button" data-output-action="pdf">فتح أو مشاركة PDF</button>'
+          : '<button class="student-output-action" type="button" data-output-action="whatsapp">مشاركة عبر واتساب</button>'}
+        ${type === 'warning'
+          ? '<button class="student-output-action student-output-secondary" type="button" data-output-action="copy">نسخ نص الإنذار</button>'
+          : ''}
+      </div>
+      <button class="student-output-reset" type="button" data-output-action="close">إغلاق وإعادة الاختيار</button>
+    </section>
+  `;
+  sheet.querySelector('.student-output-sheet-close').addEventListener('click', closeStudentOutputSheet);
+  sheet.querySelector('[data-output-action="close"]')?.addEventListener('click', () => {
+    closeStudentOutputSheet();
+    if (type === 'warning') resetWarningForm();
+    if (type === 'pledge') resetPledgeForm();
+  });
+  sheet.querySelector('[data-output-action="pdf"]')?.addEventListener('click', () => openPledgePdf(record));
+  sheet.querySelector('[data-output-action="whatsapp"]')?.addEventListener('click', () => openWarningWhatsApp(record));
+  sheet.querySelector('[data-output-action="copy"]')?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(record.messageContent);
+      setWarningStatus('تم نسخ نص الإنذار.', 'success');
+    } catch (error) {
+      console.error('Unable to copy warning text:', error);
+      setWarningStatus('تعذر نسخ النص. استخدم زر واتساب.', 'error');
+    }
+  });
+  sheet.addEventListener('click', event => {
+    if (event.target === sheet) closeStudentOutputSheet();
+  });
+  document.body.appendChild(sheet);
 }
 
 function buildTeacherAlertMessage(teacherName, type, hijriDate) {
@@ -702,9 +752,14 @@ async function createWarning() {
   const record = { studentId, studentName: student.name, teacherId, teacherName: teacher.teacherName, classId: student.classId, actionType: 'verbal_warning', violationType, ...(violationType === 'custom' ? { customObservation, violationLabel: customObservation } : {}), hijriDate, messageContent: buildWarningMessage(student.name, violationType, hijriDate, customObservation), guardianPhone: student.guardianPhone || '', createdAt: serverTimestamp(), createdBy: getAdminName() };
   try {
     await addDoc(collection(db, WARNING_COLLECTION), record);
-    setWarningStatus('تم تسجيل الإنذار وتجهيز الرسالة.', 'success');
-    openWarningWhatsApp(record);
     await loadWarningHistory(true);
+    setWarningStatus('تم تسجيل الإنذار بنجاح.', 'success');
+    showStudentOutputActionSheet({
+      title: 'تم تسجيل الإنذار',
+      subtitle: `${record.studentName || 'الطالب'} · ${getWarningTypeLabel(record)}`,
+      record,
+      type: 'warning'
+    });
   } catch (error) {
     console.error('Error creating warning:', error);
     setWarningStatus('تعذر حفظ الإنذار. حاول مرة أخرى.', 'error');
@@ -1060,10 +1115,9 @@ function createPdfElement(record) {
 
 async function openPledgePdf(record) {
   if (!record || !window.html2canvas || !window.jspdf?.jsPDF) {
-    setStatus('تعذر فتح ملف PDF. تأكد من تحميل مكتبات PDF ثم أعد المحاولة.', 'error');
+    setStatus('تعذر تجهيز ملف PDF. تأكد من تحميل مكتبات PDF ثم أعد المحاولة.', 'error');
     return;
   }
-  const popup = window.open('', '_blank');
   const element = createPdfElement(record);
   element.style.position = 'fixed';
   element.style.left = '-10000px';
@@ -1078,13 +1132,32 @@ async function openPledgePdf(record) {
     const pageHeight = 297;
     const imageHeight = canvas.height * pageWidth / canvas.width;
     pdf.addImage(image, 'PNG', 0, 0, pageWidth, Math.min(imageHeight, pageHeight));
-    const blobUrl = pdf.output('bloburl');
-    if (popup) popup.location.href = blobUrl;
-    else window.open(blobUrl, '_blank');
-    setStatus('تم إنشاء التعهد وفتح ملف PDF.', 'success');
+    const blob = pdf.output('blob');
+    const fileName = `تعهد_${String(record.studentName || 'طالب').replace(/[\\/:*?"<>|]/g, '_')}.pdf`;
+    const file = typeof File === 'undefined' ? null : new File([blob], fileName, { type: 'application/pdf' });
+
+    if (file && navigator.share && navigator.canShare?.({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: 'تعهد الطالب', text: `تعهد الطالب ${record.studentName || ''}` });
+        setStatus('تم إنشاء التعهد وفتح خيارات المشاركة.', 'success');
+        return;
+      } catch (shareError) {
+        if (shareError.name === 'AbortError') {
+          setStatus('تم إلغاء مشاركة التعهد.', 'error');
+          return;
+        }
+      }
+    }
+
+    const downloadUrl = URL.createObjectURL(blob);
+    const downloadLink = document.createElement('a');
+    downloadLink.href = downloadUrl;
+    downloadLink.download = fileName;
+    downloadLink.click();
+    setTimeout(() => URL.revokeObjectURL(downloadUrl), 60000);
+    setStatus('تم إنشاء التعهد وتنزيل ملف PDF.', 'success');
   } catch (error) {
     console.error('Error generating pledge PDF:', error);
-    if (popup) popup.close();
     setStatus('تم حفظ التعهد، لكن تعذر إنشاء ملف PDF. يمكنك إعادة المحاولة من السجل.', 'error');
   } finally {
     element.remove();
@@ -1147,7 +1220,13 @@ async function createPledge() {
     } else {
       renderHistory();
     }
-    await openPledgePdf(savedRecord);
+    setStatus('تم حفظ التعهد بنجاح.', 'success');
+    showStudentOutputActionSheet({
+      title: 'تم حفظ التعهد',
+      subtitle: `${savedRecord.studentName || 'الطالب'} · ${savedRecord.title || 'تعهد الطالب'}`,
+      record: savedRecord,
+      type: 'pledge'
+    });
   } catch (error) {
     console.error('Error creating student pledge:', error);
     setStatus('تعذر حفظ التعهد. لم يتم عرض نجاح، وما زالت اختياراتك محفوظة للمحاولة مرة أخرى.', 'error');
@@ -1220,19 +1299,28 @@ function bindEvents() {
     });
   });
   document.getElementById('createWarningButton')?.addEventListener('click', createWarning);
-  document.getElementById('resetWarningButton')?.addEventListener('click', () => {
-    document.getElementById('warningTeacherSelect').value = '';
-    document.getElementById('warningStudentSelect').innerHTML = '<option value="">اختر الطالب</option>';
-    document.getElementById('warningStudentSelect').disabled = true;
-    document.getElementById('warningStudentField')?.classList.remove('is-visible');
-    document.getElementById('warningTypeField')?.classList.remove('is-visible');
-    document.getElementById('warningPreviousNotice')?.setAttribute('hidden', '');
-    document.getElementById('warningTypeSelect').value = '';
-    document.getElementById('warningCustomObservation').value = '';
-    updateCustomObservationFields();
-    updateWarningCreateButton();
-    setWarningStatus('');
-  });
+  document.getElementById('resetWarningButton')?.addEventListener('click', resetWarningForm);
+}
+
+function resetWarningForm() {
+  const teacherSelect = document.getElementById('warningTeacherSelect');
+  const studentSelect = document.getElementById('warningStudentSelect');
+  const typeSelect = document.getElementById('warningTypeSelect');
+  const customObservation = document.getElementById('warningCustomObservation');
+  if (teacherSelect) teacherSelect.value = '';
+  if (studentSelect) {
+    studentSelect.innerHTML = '<option value="">اختر الطالب</option>';
+    studentSelect.disabled = true;
+  }
+  document.getElementById('warningStudentField')?.classList.remove('is-visible');
+  document.getElementById('warningTypeField')?.classList.remove('is-visible');
+  document.getElementById('warningPreviousNotice')?.setAttribute('hidden', '');
+  if (typeSelect) typeSelect.value = '';
+  if (customObservation) customObservation.value = '';
+  updateCustomObservationFields();
+  updateWarningCreateButton();
+  setWarningStatus('');
+}
   document.getElementById('warningHistoryTeacherSelect')?.addEventListener('change', async event => {
     warningTeacherId = event.target.value;
     warningClassId = '';
