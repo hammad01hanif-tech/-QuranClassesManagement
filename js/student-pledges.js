@@ -1252,6 +1252,26 @@ function resetPledgeForm() {
   setStatus('');
 }
 
+function resetWarningForm() {
+  const teacherSelect = document.getElementById('warningTeacherSelect');
+  const studentSelect = document.getElementById('warningStudentSelect');
+  const typeSelect = document.getElementById('warningTypeSelect');
+  const customObservation = document.getElementById('warningCustomObservation');
+  if (teacherSelect) teacherSelect.value = '';
+  if (studentSelect) {
+    studentSelect.innerHTML = '<option value="">اختر الطالب</option>';
+    studentSelect.disabled = true;
+  }
+  document.getElementById('warningStudentField')?.classList.remove('is-visible');
+  document.getElementById('warningTypeField')?.classList.remove('is-visible');
+  document.getElementById('warningPreviousNotice')?.setAttribute('hidden', '');
+  if (typeSelect) typeSelect.value = '';
+  if (customObservation) customObservation.value = '';
+  updateCustomObservationFields();
+  updateWarningCreateButton();
+  setWarningStatus('');
+}
+
 function bindEvents() {
   if (eventsBound) return;
   eventsBound = true;
@@ -1300,27 +1320,6 @@ function bindEvents() {
   });
   document.getElementById('createWarningButton')?.addEventListener('click', createWarning);
   document.getElementById('resetWarningButton')?.addEventListener('click', resetWarningForm);
-}
-
-function resetWarningForm() {
-  const teacherSelect = document.getElementById('warningTeacherSelect');
-  const studentSelect = document.getElementById('warningStudentSelect');
-  const typeSelect = document.getElementById('warningTypeSelect');
-  const customObservation = document.getElementById('warningCustomObservation');
-  if (teacherSelect) teacherSelect.value = '';
-  if (studentSelect) {
-    studentSelect.innerHTML = '<option value="">اختر الطالب</option>';
-    studentSelect.disabled = true;
-  }
-  document.getElementById('warningStudentField')?.classList.remove('is-visible');
-  document.getElementById('warningTypeField')?.classList.remove('is-visible');
-  document.getElementById('warningPreviousNotice')?.setAttribute('hidden', '');
-  if (typeSelect) typeSelect.value = '';
-  if (customObservation) customObservation.value = '';
-  updateCustomObservationFields();
-  updateWarningCreateButton();
-  setWarningStatus('');
-}
   document.getElementById('warningHistoryTeacherSelect')?.addEventListener('change', async event => {
     warningTeacherId = event.target.value;
     warningClassId = '';
