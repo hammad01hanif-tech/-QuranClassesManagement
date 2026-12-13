@@ -1,7 +1,7 @@
 // Accurate Hijri Calendar Data
 // Based on official Saudi Umm Al-Qura calendar
 //
-// Current Coverage: 14 months (383 days total)
+// Current Coverage: 15 months (413 days total)
 // - Jumada Al-Akhir 1447: 29 days (2025-11-22 to 2025-12-20)
 // - Rajab 1447: 30 days (2025-12-21 to 2026-01-19)
 // - Sha'ban 1447: 29 days (2026-01-20 to 2026-02-17)
@@ -15,6 +15,7 @@
 // - Rabi' al-Thani 1448: 30 days (2026-09-12 to 2026-10-11)
 // - Jumada al-Ula 1448: 30 days (2026-10-12 to 2026-11-10)
 // - Jumada al-Akhirah 1448: 29 days (2026-11-11 to 2026-12-09)
+// - Rajab 1448: 30 days (2026-12-10 to 2027-01-08)
 //
 // STUDY DAYS SYSTEM (أيام الدراسة):
 // This system automatically recognizes study days for ALL months (current and future)
@@ -3095,6 +3096,246 @@ export const accurateHijriDates = [
     "hijriMonth": 6,
     "hijriYear": 1448,
     "dayName": "الأربعاء"
+  },
+  {
+    "gregorian": "2026-12-10",
+    "hijri": "1448-07-01",
+    "hijriDay": 1,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الخميس"
+  },
+  {
+    "gregorian": "2026-12-11",
+    "hijri": "1448-07-02",
+    "hijriDay": 2,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الجمعة"
+  },
+  {
+    "gregorian": "2026-12-12",
+    "hijri": "1448-07-03",
+    "hijriDay": 3,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "السبت"
+  },
+  {
+    "gregorian": "2026-12-13",
+    "hijri": "1448-07-04",
+    "hijriDay": 4,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الأحد"
+  },
+  {
+    "gregorian": "2026-12-14",
+    "hijri": "1448-07-05",
+    "hijriDay": 5,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الإثنين"
+  },
+  {
+    "gregorian": "2026-12-15",
+    "hijri": "1448-07-06",
+    "hijriDay": 6,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الثلاثاء"
+  },
+  {
+    "gregorian": "2026-12-16",
+    "hijri": "1448-07-07",
+    "hijriDay": 7,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الأربعاء"
+  },
+  {
+    "gregorian": "2026-12-17",
+    "hijri": "1448-07-08",
+    "hijriDay": 8,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الخميس"
+  },
+  {
+    "gregorian": "2026-12-18",
+    "hijri": "1448-07-09",
+    "hijriDay": 9,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الجمعة"
+  },
+  {
+    "gregorian": "2026-12-19",
+    "hijri": "1448-07-10",
+    "hijriDay": 10,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "السبت"
+  },
+  {
+    "gregorian": "2026-12-20",
+    "hijri": "1448-07-11",
+    "hijriDay": 11,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الأحد"
+  },
+  {
+    "gregorian": "2026-12-21",
+    "hijri": "1448-07-12",
+    "hijriDay": 12,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الإثنين"
+  },
+  {
+    "gregorian": "2026-12-22",
+    "hijri": "1448-07-13",
+    "hijriDay": 13,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الثلاثاء"
+  },
+  {
+    "gregorian": "2026-12-23",
+    "hijri": "1448-07-14",
+    "hijriDay": 14,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الأربعاء"
+  },
+  {
+    "gregorian": "2026-12-24",
+    "hijri": "1448-07-15",
+    "hijriDay": 15,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الخميس"
+  },
+  {
+    "gregorian": "2026-12-25",
+    "hijri": "1448-07-16",
+    "hijriDay": 16,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الجمعة"
+  },
+  {
+    "gregorian": "2026-12-26",
+    "hijri": "1448-07-17",
+    "hijriDay": 17,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "السبت"
+  },
+  {
+    "gregorian": "2026-12-27",
+    "hijri": "1448-07-18",
+    "hijriDay": 18,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الأحد"
+  },
+  {
+    "gregorian": "2026-12-28",
+    "hijri": "1448-07-19",
+    "hijriDay": 19,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الإثنين"
+  },
+  {
+    "gregorian": "2026-12-29",
+    "hijri": "1448-07-20",
+    "hijriDay": 20,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الثلاثاء"
+  },
+  {
+    "gregorian": "2026-12-30",
+    "hijri": "1448-07-21",
+    "hijriDay": 21,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الأربعاء"
+  },
+  {
+    "gregorian": "2026-12-31",
+    "hijri": "1448-07-22",
+    "hijriDay": 22,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الخميس"
+  },
+  {
+    "gregorian": "2027-01-01",
+    "hijri": "1448-07-23",
+    "hijriDay": 23,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الجمعة"
+  },
+  {
+    "gregorian": "2027-01-02",
+    "hijri": "1448-07-24",
+    "hijriDay": 24,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "السبت"
+  },
+  {
+    "gregorian": "2027-01-03",
+    "hijri": "1448-07-25",
+    "hijriDay": 25,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الأحد"
+  },
+  {
+    "gregorian": "2027-01-04",
+    "hijri": "1448-07-26",
+    "hijriDay": 26,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الإثنين"
+  },
+  {
+    "gregorian": "2027-01-05",
+    "hijri": "1448-07-27",
+    "hijriDay": 27,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الثلاثاء"
+  },
+  {
+    "gregorian": "2027-01-06",
+    "hijri": "1448-07-28",
+    "hijriDay": 28,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الأربعاء"
+  },
+  {
+    "gregorian": "2027-01-07",
+    "hijri": "1448-07-29",
+    "hijriDay": 29,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الخميس"
+  },
+  {
+    "gregorian": "2027-01-08",
+    "hijri": "1448-07-30",
+    "hijriDay": 30,
+    "hijriMonth": 7,
+    "hijriYear": 1448,
+    "dayName": "الجمعة"
   }
 ];
 
