@@ -8439,11 +8439,15 @@ function getAvailableNooraniTeachers() {
   const loggedInTeacherId = sessionStorage.getItem('loggedInTeacher');
   if (loggedInTeacherId === 'OSM01') return nooraniTeachers;
   const currentTeacher = nooraniTeachers.find(teacher => teacher.id === loggedInTeacherId);
-  return currentTeacher ? [currentTeacher] : nooraniTeachers;
+  return currentTeacher ? [currentTeacher] : [];
 }
 
 function getDefaultNooraniTeacherId() {
-  return getAvailableNooraniTeachers()[0]?.id || nooraniTeachers[0].id;
+  return getAvailableNooraniTeachers()[0]?.id || '';
+}
+
+function hasNooraniAssessmentAccess() {
+  return getAvailableNooraniTeachers().length > 0;
 }
 
 function teacherOptions(selectedId = getDefaultNooraniTeacherId()) {
@@ -8462,6 +8466,14 @@ async function renderNooraniStudentOptions(selectId, teacherId, selectedStudentI
 }
 
 async function loadTeacherAssessmentsSection(container) {
+  if (!hasNooraniAssessmentAccess()) {
+    container.innerHTML = `
+      <section class="teacher-assessment-hub" aria-labelledby="teacherAssessmentTitle">
+        <div class="teacher-assessment-heading"><div><p class="teacher-eyebrow">القاعدة النورانية</p><h2 id="teacherAssessmentTitle">التقييم اليومي</h2><p>هذا القسم غير متاح لحسابك.</p></div></div>
+        <div class="teacher-assessment-note"><strong>لا توجد صلاحية</strong><span>تقييم طلاب القاعدة النورانية متاح فقط لمعلمي الحلقات الثلاث المسجلين حاليًا في هذا النظام.</span></div>
+      </section>`;
+    return;
+  }
   container.innerHTML = `
     <section class="teacher-assessment-hub" aria-labelledby="teacherAssessmentTitle">
       <div class="teacher-assessment-heading"><div><p class="teacher-eyebrow">القاعدة النورانية</p><h2 id="teacherAssessmentTitle">التقييم اليومي</h2><p>اختر المعلم ثم الطالب لبدء التقييم أو إدارة المسار.</p></div><div class="teacher-date-chip"><span>الحلقات المفعلة</span><strong>FSL01 · OSM01 · JHD01</strong></div></div>
@@ -8509,6 +8521,7 @@ window.updateStudentLearningPath = async function(studentId, pathId, reason = ''
 window.openNooraniAssessmentPreview = function() {
   const container = document.getElementById('teacherMainContent');
   if (!container) return;
+  if (!hasNooraniAssessmentAccess()) { loadTeacherAssessmentsSection(container); return; }
   container.innerHTML = `
     <section class="teacher-assessment-screen" aria-labelledby="nooraniAssessmentTitle">
       <div class="teacher-form-topbar"><button class="teacher-inline-back" type="button" onclick="window.switchTeacherSection('assessments')">العودة</button><span class="teacher-eyebrow">تقييم الطلاب</span><span class="teacher-form-date">٨ ربيع الأول ١٤٤٨</span></div>
@@ -9293,6 +9306,7 @@ function showPreviewSaveToast(message) {
 window.openNooraniTracksPreview = function() {
   const container = document.getElementById('teacherMainContent');
   if (!container) return;
+  if (!hasNooraniAssessmentAccess()) { loadTeacherAssessmentsSection(container); return; }
   container.innerHTML = `
     <section class="teacher-assessment-screen" aria-labelledby="tracksPreviewTitle">
       <button class="teacher-inline-back" type="button" onclick="window.switchTeacherSection('assessments')">العودة إلى التقييم</button>
@@ -9524,6 +9538,7 @@ function populateReportsDatePickers() {
 window.openNooraniReportsPreview = function() {
   const container = document.getElementById('teacherMainContent');
   if (!container) return;
+  if (!hasNooraniAssessmentAccess()) { loadTeacherAssessmentsSection(container); return; }
   container.innerHTML = `
     <section class="teacher-assessment-screen" aria-labelledby="reportsPreviewTitle">
       <button class="teacher-inline-back" type="button" onclick="window.switchTeacherSection('assessments')">العودة إلى التقييم</button>
