@@ -1564,6 +1564,123 @@ button {
   transform: translateY(-2px);
 }
 
+.transfer-announcement-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+.transfer-announcement-modal {
+  width: min(520px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  background: #ffffff;
+  border-radius: 18px;
+  padding: 24px;
+  box-shadow: 0 22px 60px rgba(15, 23, 42, 0.28);
+  direction: rtl;
+  font-family: inherit;
+}
+
+.transfer-announcement-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.transfer-announcement-header h3 {
+  margin: 6px 0 0;
+  color: #183153;
+  font-size: 21px;
+}
+
+.transfer-announcement-status {
+  color: #138496;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.transfer-announcement-close {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  border: none;
+  border-radius: 50%;
+  background: #eef2f6;
+  color: #526172;
+  font-size: 24px;
+  line-height: 34px;
+  cursor: pointer;
+}
+
+.transfer-announcement-text {
+  width: 100%;
+  min-height: 300px;
+  box-sizing: border-box;
+  resize: vertical;
+  border: 1px solid #dbe3ea;
+  border-radius: 12px;
+  padding: 16px;
+  background: #f8fafc;
+  color: #253444;
+  font: 15px/1.9 inherit;
+  direction: rtl;
+  text-align: right;
+  white-space: pre-wrap;
+}
+
+.transfer-announcement-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.transfer-announcement-actions button {
+  min-height: 46px;
+  border: none;
+  border-radius: 10px;
+  font: 700 15px inherit;
+  cursor: pointer;
+}
+
+.transfer-announcement-copy {
+  background: #17a2b8;
+  color: #fff;
+}
+
+.transfer-announcement-share {
+  background: #2563eb;
+  color: #fff;
+}
+
+.transfer-announcement-close-action {
+  background: #edf1f5;
+  color: #526172;
+}
+
+@media (max-width: 520px) {
+  .transfer-announcement-modal {
+    padding: 18px;
+  }
+
+  .transfer-announcement-text {
+    min-height: 260px;
+  }
+
+  .transfer-announcement-actions {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Responsive Design for Student Cards */
 @media (max-width: 768px) {
   .student-card-header {

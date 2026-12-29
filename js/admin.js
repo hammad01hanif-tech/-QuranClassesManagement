@@ -1789,6 +1789,180 @@ window.closeEditStudentModal = function() {
   }
 };
 
+function formatTeacherNameForAnnouncement(teacherName) {
+  const cleaned = String(teacherName || '').trim();
+  if (!cleaned || cleaned === 'غير محدد') return 'غير محدد';
+  if (/^أ\//u.test(cleaned)) return cleaned;
+
+  const withoutTitle = cleaned
+    .replace(/^الأستاذة\s*/u, '')
+    .replace(/^الأستاذ\s*/u, '')
+    .replace(/^أستاذة\s*/u, '')
+    .replace(/^أستاذ\s*/u, '')
+    .trim();
+
+  return withoutTitle ? `أ/${withoutTitle}` : 'غير محدد';
+}
+
+function inferClassLevel(classData = {}, fallbackLevel = null) {
+  const explicitLevel = String(classData.level || classData.learningProgram || '').trim();
+  if (explicitLevel === 'hifz' || explicitLevel === 'dabt' || explicitLevel === 'noorani') {
+    return explicitLevel;
+  }
+
+  const name = String(classData.name || classData.className || '').toLowerCase();
+  if (name.includes('قاعدة') || name.includes('نورانية') || name.includes('نوراني')) return 'noorani';
+  if (name.includes('ضبط')) return 'dabt';
+  if (name.includes('حفظ')) return 'hifz';
+
+  return fallbackLevel || null;
+}
+
+function findPreviousClassJoinDate(studentData, oldClassId) {
+  if (Array.isArray(studentData.classHistory)) {
+    const currentEntry = studentData.classHistory.find(entry =>
+      entry.classId === oldClassId && !entry.endDate && entry.startDate
+    );
+    if (currentEntry?.startDate) return String(currentEntry.startDate);
+  }
+
+  if (Array.isArray(studentData.transferHistory)) {
+    const latestTransferToOldClass = [...studentData.transferHistory]
+      .reverse()
+      .find(entry => entry.toClassId === oldClassId && entry.transferDate);
+    if (latestTransferToOldClass?.transferDate) return String(latestTransferToOldClass.transferDate);
+  }
+
+  return studentData.registrationDateHijri || null;
+}
+
+function formatHijriDuration(startDateHijri, endDateHijri) {
+  if (!startDateHijri) return null;
+
+  const parseHijri = value => {
+    const parts = String(value).split('-').map(Number);
+    return parts.length === 3 && parts.every(Number.isFinite)
+      ? { year: parts[0], month: parts[1], day: parts[2] }
+      : null;
+  };
+
+  const start = parseHijri(startDateHijri);
+  const end = parseHijri(endDateHijri);
+  if (!start || !end) return null;
+
+  let months = (end.year - start.year) * 12 + (end.month - start.month);
+  let days = end.day - start.day;
+  if (days < 0) {
+    months -= 1;
+    days += 30;
+  }
+  if (months < 0) return null;
+
+  const years = Math.floor(months / 12);
+  months %= 12;
+  const parts = [];
+  if (years) parts.push(`${years} ${years === 1 ? 'سنة' : years === 2 ? 'سنتان' : 'سنوات'}`);
+  if (months) parts.push(`${months} ${months === 1 ? 'شهر' : months === 2 ? 'شهران' : 'أشهر'}`);
+  if (days) parts.push(`${days} ${days === 1 ? 'يوم' : days === 2 ? 'يومان' : 'أيام'}`);
+
+  return parts.length ? parts.join(' و') : 'أقل من شهر';
+}
+
+function buildTransferAnnouncement(data) {
+  const isGraduation = data.isGraduation;
+  const title = isGraduation
+    ? 'إعلان تخرج طالب من برنامج القاعدة النورانية'
+    : 'إعلان نقل طالب';
+
+  const lines = [
+    title,
+    '',
+    `اسم الطالب: ${data.studentName}`,
+    `الحلقة السابقة: ${data.oldClassName}`,
+    `المعلم: ${data.oldTeacherName}`
+  ];
+
+  if (data.joinDate) lines.push(`تاريخ الانضمام للحلقة السابقة: ${data.joinDate}`);
+  if (data.duration) lines.push(`مدة الطالب في الحلقة: ${data.duration}`);
+
+  lines.push(
+    '',
+    `الحلقة الجديدة: ${data.newTeacherName}`,
+    '',
+    isGraduation
+      ? 'تهانينا بالتخرج، نسأل الله له مزيد التوفيق والسداد.'
+      : 'نسأل الله له التوفيق والسداد.'
+  );
+
+  return lines.join('\n');
+}
+
+window.copyTransferAnnouncement = async function() {
+  const message = window.transferAnnouncementState?.message || '';
+  if (!message) return;
+
+  try {
+    await navigator.clipboard.writeText(message);
+  } catch (error) {
+    const textarea = document.createElement('textarea');
+    textarea.value = message;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    document.execCommand('copy');
+    textarea.remove();
+  }
+
+  const button = document.getElementById('copyTransferAnnouncement');
+  if (button) {
+    button.textContent = 'تم النسخ';
+    setTimeout(() => { button.textContent = 'نسخ الإعلان'; }, 1800);
+  }
+};
+
+window.shareTransferAnnouncement = async function() {
+  const message = window.transferAnnouncementState?.message || '';
+  if (!message) return;
+
+  if (navigator.share) {
+    try {
+      await navigator.share({ text: message });
+      return;
+    } catch (error) {
+      if (error?.name === 'AbortError') return;
+    }
+  }
+
+  await window.copyTransferAnnouncement();
+};
+
+function showTransferAnnouncementModal(announcementData) {
+  document.getElementById('transferModal')?.remove();
+  const message = buildTransferAnnouncement(announcementData);
+  window.transferAnnouncementState = { message };
+
+  document.body.insertAdjacentHTML('beforeend', `
+    <div id="transferAnnouncementModal" class="transfer-announcement-backdrop">
+      <div class="transfer-announcement-modal" role="dialog" aria-modal="true" aria-labelledby="transferAnnouncementTitle">
+        <div class="transfer-announcement-header">
+          <div>
+            <span class="transfer-announcement-status">${announcementData.isGraduation ? 'تم التخرج بنجاح' : 'تم النقل بنجاح'}</span>
+            <h3 id="transferAnnouncementTitle">${announcementData.isGraduation ? 'إعلان التخرج' : 'إعلان نقل الطالب'}</h3>
+          </div>
+          <button type="button" class="transfer-announcement-close" onclick="document.getElementById('transferAnnouncementModal').remove()" aria-label="إغلاق">×</button>
+        </div>
+        <textarea id="transferAnnouncementText" class="transfer-announcement-text" readonly>${escapeEnrollmentHtml(message)}</textarea>
+        <div class="transfer-announcement-actions">
+          <button type="button" id="copyTransferAnnouncement" class="transfer-announcement-copy" onclick="window.copyTransferAnnouncement()">نسخ الإعلان</button>
+          <button type="button" class="transfer-announcement-share" onclick="window.shareTransferAnnouncement()">مشاركة</button>
+          <button type="button" class="transfer-announcement-close-action" onclick="document.getElementById('transferAnnouncementModal').remove()">إغلاق</button>
+        </div>
+      </div>
+    </div>
+  `);
+}
+
 // Show transfer dialog
 async function showTransferDialog(studentId, studentName) {
   try {
@@ -1907,15 +2081,35 @@ window.executeTransfer = async function(studentId, studentName) {
     // Get class names for history
     const oldClassSnap = await getDoc(firestoreDoc(db, 'classes', oldClassId));
     const newClassSnap = await getDoc(firestoreDoc(db, 'classes', targetClassId));
-    const oldClassName = oldClassSnap.exists() ? (oldClassSnap.data().name || oldClassId) : oldClassId;
-    const newClassName = newClassSnap.exists() ? (newClassSnap.data().name || targetClassId) : targetClassId;
+    const oldClassData = oldClassSnap.exists() ? oldClassSnap.data() : {};
+    const newClassData = newClassSnap.exists() ? newClassSnap.data() : {};
+    const oldClassName = oldClassData.className || oldClassData.name || oldClassId;
+    const newClassName = newClassData.className || newClassData.name || targetClassId;
+    const oldTeacherName = formatTeacherNameForAnnouncement(
+      oldClassData.teacherName || oldClassData.teacher || studentData.teacherName || studentData.teacher || ''
+    );
+    const newTeacherName = formatTeacherNameForAnnouncement(
+      newClassData.teacherName || newClassData.teacher || ''
+    );
+    const oldLevel = inferClassLevel(oldClassData, studentData.level);
+    const newLevel = inferClassLevel(newClassData, null);
+    const isGraduation = oldLevel === 'noorani' && (newLevel === 'hifz' || newLevel === 'dabt');
+    const joinDate = findPreviousClassJoinDate(studentData, oldClassId);
+    const duration = formatHijriDuration(joinDate, hijriDate);
     
     // Prepare transfer history entry (ensure all values are defined)
     const transferEntry = {
       fromClassId: String(oldClassId),
       fromClassName: String(oldClassName),
+      fromTeacherName: String(oldTeacherName),
+      fromLevel: String(oldLevel || ''),
+      joinDate: String(joinDate || ''),
+      duration: String(duration || ''),
       toClassId: String(targetClassId),
       toClassName: String(newClassName),
+      toTeacherName: String(newTeacherName),
+      toLevel: String(newLevel || ''),
+      isGraduation: Boolean(isGraduation),
       transferDate: String(hijriDate),
       transferDateGregorian: String(gregorianDate),
       timestampMs: Date.now()
@@ -1930,6 +2124,15 @@ window.executeTransfer = async function(studentId, studentName) {
       lastTransferTimestamp: serverTimestamp(),
       transferHistory: arrayUnion(transferEntry)
     };
+
+    if (newLevel) {
+      updateData.level = newLevel;
+      updateData.learningProgram = newLevel === 'noorani' ? 'noorani' : null;
+      updateData.learningPath = newLevel === 'noorani' ? 'noorani' : null;
+    }
+    updateData.className = newClassName;
+    updateData.teacherName = newTeacherName;
+    updateData.teacher = newClassData.teacher || newTeacherName;
     
     // If no classHistory exists, initialize it
     if (!studentData.classHistory) {
@@ -1953,6 +2156,9 @@ window.executeTransfer = async function(studentId, studentName) {
       const currentClassIndex = classHistory.findIndex(h => h.classId === oldClassId && !h.endDate);
       if (currentClassIndex !== -1) {
         classHistory[currentClassIndex].endDate = hijriDate;
+        if (!classHistory[currentClassIndex].startDate && joinDate) {
+          classHistory[currentClassIndex].startDate = joinDate;
+        }
       }
       classHistory.push({
         classId: targetClassId,
@@ -1977,11 +2183,16 @@ window.executeTransfer = async function(studentId, studentName) {
       studentIds: arrayUnion(studentId)
     });
     
-    // Close modal
-    document.getElementById('transferModal').remove();
-    
-    // Show success message
-    alert(`✅ تم نقل الطالب "${studentName}" بنجاح\n\nمن: ${oldClassName}\nإلى: ${newClassName}\n\nالتاريخ: ${hijriDate}`);
+    showTransferAnnouncementModal({
+      studentName,
+      oldClassName,
+      oldTeacherName,
+      newClassName,
+      newTeacherName,
+      joinDate,
+      duration,
+      isGraduation
+    });
     
     // Reload students list
     if (selectedClassId) {
