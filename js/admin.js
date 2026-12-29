@@ -1805,12 +1805,30 @@ function formatTeacherNameForAnnouncement(teacherName) {
 }
 
 function inferClassLevel(classData = {}, fallbackLevel = null) {
-  const explicitLevel = String(classData.level || classData.learningProgram || '').trim();
-  if (explicitLevel === 'hifz' || explicitLevel === 'dabt' || explicitLevel === 'noorani') {
-    return explicitLevel;
+  const explicitLevel = String(classData.level || classData.learningProgram || classData.learningPath || '').trim();
+  const normalizedExplicitLevel = ({
+    memorization: 'hifz',
+    consolidation: 'dabt',
+    noorani: 'noorani',
+    حفظ: 'hifz',
+    ضبط: 'dabt',
+    'القاعدة النورانية': 'noorani'
+  })[explicitLevel] || explicitLevel;
+
+  if (normalizedExplicitLevel === 'hifz' || normalizedExplicitLevel === 'dabt' || normalizedExplicitLevel === 'noorani') {
+    return normalizedExplicitLevel;
   }
 
-  const name = String(classData.name || classData.className || '').toLowerCase();
+  const knownClassLevels = {
+    FSL01: 'noorani',
+    OSM01: 'noorani',
+    JHD01: 'noorani',
+    MZB01: 'hifz'
+  };
+  const classId = String(classData.classId || classData.teacherId || '').trim();
+  if (knownClassLevels[classId]) return knownClassLevels[classId];
+
+  const name = String(classData.name || classData.className || classData.teacherName || '').toLowerCase();
   if (name.includes('قاعدة') || name.includes('نورانية') || name.includes('نوراني')) return 'noorani';
   if (name.includes('ضبط')) return 'dabt';
   if (name.includes('حفظ')) return 'hifz';
@@ -1986,7 +2004,8 @@ async function showTransferDialog(studentId, studentName) {
       if (classId !== currentClassId) {
         // Display teacher name if available, otherwise show class name or ID
         const displayName = teacherNames[classId] || classData.name || classId;
-        classesHTML += `<option value="${classId}">${displayName}</option>`;
+        const inferredLevel = inferClassLevel({ ...classData, classId }, null);
+        classesHTML += `<option value="${classId}" data-level="${inferredLevel || ''}">${displayName}</option>`;
       }
     });
     
@@ -2006,8 +2025,18 @@ async function showTransferDialog(studentId, studentName) {
           
           <div style="margin-bottom: 20px;">
             <label style="display: block; font-weight: bold; margin-bottom: 10px; color: #333;">اختر الحلقة الجديدة:</label>
-            <select id="targetClassSelect" style="width: 100%; padding: 12px; border: 2px solid #17a2b8; border-radius: 8px; font-size: 16px;">
+            <select id="targetClassSelect" onchange="window.updateTransferTargetLevelPreview()" style="width: 100%; padding: 12px; border: 2px solid #17a2b8; border-radius: 8px; font-size: 16px;">
               ${classesHTML}
+            </select>
+          </div>
+
+          <div style="margin-bottom: 20px;">
+            <label style="display: block; font-weight: bold; margin-bottom: 10px; color: #333;">المستوى الجديد:</label>
+            <select id="targetLevelSelect" style="width: 100%; padding: 12px; border: 2px solid #17a2b8; border-radius: 8px; font-size: 16px;">
+              <option value="">-- يحدد تلقائيا من بيانات الحلقة --</option>
+              <option value="hifz">حفظ</option>
+              <option value="dabt">ضبط</option>
+              <option value="noorani">القاعدة النورانية</option>
             </select>
           </div>
           
@@ -2041,9 +2070,19 @@ async function showTransferDialog(studentId, studentName) {
   }
 }
 
+window.updateTransferTargetLevelPreview = function() {
+  const classSelect = document.getElementById('targetClassSelect');
+  const levelSelect = document.getElementById('targetLevelSelect');
+  if (!classSelect || !levelSelect) return;
+
+  const selectedOption = classSelect.selectedOptions[0];
+  levelSelect.value = selectedOption?.dataset.level || '';
+};
+
 // Execute student transfer
 window.executeTransfer = async function(studentId, studentName) {
   const targetClassSelect = document.getElementById('targetClassSelect');
+  const targetLevelSelect = document.getElementById('targetLevelSelect');
   const targetClassId = targetClassSelect.value;
   
   if (!targetClassId) {
@@ -2091,8 +2130,13 @@ window.executeTransfer = async function(studentId, studentName) {
     const newTeacherName = formatTeacherNameForAnnouncement(
       newClassData.teacherName || newClassData.teacher || ''
     );
-    const oldLevel = inferClassLevel(oldClassData, studentData.level);
-    const newLevel = inferClassLevel(newClassData, null);
+    const oldLevel = inferClassLevel({ ...oldClassData, classId: oldClassId }, studentData.level);
+    const inferredNewLevel = inferClassLevel({ ...newClassData, classId: targetClassId }, null);
+    const newLevel = targetLevelSelect?.value || inferredNewLevel;
+    if (!newLevel) {
+      alert('الرجاء تحديد المستوى الجديد للحلقة قبل إتمام النقل');
+      return;
+    }
     const isGraduation = oldLevel === 'noorani' && (newLevel === 'hifz' || newLevel === 'dabt');
     const joinDate = findPreviousClassJoinDate(studentData, oldClassId);
     const duration = formatHijriDuration(joinDate, hijriDate);
@@ -5207,10 +5251,16 @@ async function loadClassesManagement() {
       const classId = classData.classId || doc.id;
       const className = classData.className || classId;
       const teacherName = classData.teacherName || '';
+      const classLevel = inferClassLevel({ ...classData, classId }, null);
+      const levelOptions = [
+        ['hifz', 'حفظ'],
+        ['dabt', 'ضبط'],
+        ['noorani', 'القاعدة النورانية']
+      ].map(([value, label]) => `<option value="${value}" ${classLevel === value ? 'selected' : ''}>${label}</option>`).join('');
       
       html += `
         <div style="background: white; padding: 20px; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.1);">
-          <div style="display: grid; grid-template-columns: 1fr 2fr auto; gap: 15px; align-items: center;">
+          <div style="display: grid; grid-template-columns: 1fr 2fr 1fr auto; gap: 15px; align-items: center;">
             <div>
               <label style="display: block; font-weight: bold; color: #667eea; margin-bottom: 5px;">اسم الحلقة:</label>
               <div style="color: #333; font-size: 16px;">${className}</div>
@@ -5225,6 +5275,14 @@ async function loadClassesManagement() {
                 placeholder="مثال: أنس أو عامر"
                 style="width: 100%; padding: 10px; border: 2px solid #e0e0e0; border-radius: 8px; font-size: 15px;"
               />
+            </div>
+
+            <div>
+              <label style="display: block; font-weight: bold; color: #555; margin-bottom: 5px;">المستوى:</label>
+              <select id="level-${classId}" style="width: 100%; padding: 10px; border: 2px solid #e0e0e0; border-radius: 8px; font-size: 15px;">
+                ${classLevel ? '' : '<option value="">-- حدد المستوى --</option>'}
+                ${levelOptions}
+              </select>
             </div>
             
             <button 
@@ -5249,10 +5307,16 @@ async function loadClassesManagement() {
 // Update class teacher name
 window.updateClassTeacherName = async function(classId) {
   const input = document.getElementById(`teacher-${classId}`);
+  const levelInput = document.getElementById(`level-${classId}`);
   const teacherName = input.value.trim();
+  const level = levelInput?.value || null;
   
   if (!teacherName) {
     alert('⚠️ يرجى إدخال اسم المعلم');
+    return;
+  }
+  if (!level) {
+    alert('⚠️ يرجى تحديد مستوى الحلقة');
     return;
   }
   
@@ -5262,6 +5326,8 @@ window.updateClassTeacherName = async function(classId) {
     const classDocRef = firestoreDoc(db, 'classes', classId);
     await updateDoc(classDocRef, {
       teacherName: teacherName,
+      level: level,
+      learningProgram: level === 'noorani' ? 'noorani' : null,
       updatedAt: serverTimestamp()
     });
     
