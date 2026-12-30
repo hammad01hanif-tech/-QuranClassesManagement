@@ -25,8 +25,15 @@ import {
   deleteDoc, 
   deleteField,
   arrayRemove,
-  onSnapshot
+  onSnapshot,
+  runTransaction
 } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js";
+import {
+  getStorage,
+  ref,
+  uploadBytes,
+  getDownloadURL
+} from "https://www.gstatic.com/firebasejs/9.23.0/firebase-storage.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyALjuy8zAf9oiyWV3h3epsTtx0ZKSccxRo",
@@ -40,6 +47,7 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
+const storage = getStorage(app);
 
 export {
   db,
@@ -66,5 +74,10 @@ export {
   deleteDoc,
   deleteField,
   arrayRemove,
-  onSnapshot
+  onSnapshot,
+  runTransaction,
+  storage,
+  ref,
+  uploadBytes,
+  getDownloadURL
 };

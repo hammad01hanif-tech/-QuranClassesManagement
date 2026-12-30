@@ -18,6 +18,7 @@ import {
 import { getTodayForStorage, getCurrentHijriDate, formatHijriDate, getHijriDayName } from './hijri-date.js';
 import { accurateHijriDates, gregorianToAccurateHijri, accurateHijriToGregorian } from './accurate-hijri-dates.js';
 import { quranHizbData } from './quran-hizb-data.js';
+import './certificate-system.js';
 
 let viewerNotificationsListener = null;
 
@@ -2697,6 +2698,24 @@ window.showStageTrackingModal = async function(reportId) {
         </div>
       `;
     }
+
+    let certificateActionHTML = '';
+    if (st.passed) {
+      const passedAttempt = [...st.finalExams].reverse().find(attempt => attempt.passed);
+      if (passedAttempt) {
+        const attemptId = passedAttempt.attemptId ||
+          `${reportId}-final-${passedAttempt.attemptNumber || st.finalExams.indexOf(passedAttempt) + 1}`;
+        certificateActionHTML = `
+          <div style="margin-top:15px;padding:14px;border:2px solid #c0a15a;border-radius:10px;background:linear-gradient(135deg,#fffdf7,#f8f4e8);text-align:center;">
+            <div style="font-weight:900;color:#17384a;font-size:14px;margin-bottom:9px;">🎓 اجتاز الطالب الاختبار النهائي</div>
+            <button type="button" onclick="window.openCertificatePreview('${reportId}','${attemptId}')"
+              style="width:100%;padding:12px;border:0;border-radius:8px;background:linear-gradient(135deg,#17384a,#235b70);color:white;font-family:inherit;font-size:14px;font-weight:900;cursor:pointer;">
+              إصدار الشهادة
+            </button>
+          </div>
+        `;
+      }
+    }
     
     // ===== Create modal =====
     const overlay = document.createElement('div');
@@ -2777,6 +2796,7 @@ window.showStageTrackingModal = async function(reportId) {
       
       <!-- Action Form -->
       ${actionHTML}
+      ${certificateActionHTML}
       
       <!-- Footer Buttons -->
       <div style="display: flex; gap: 8px; margin-top: 15px;">
@@ -2951,8 +2971,10 @@ window.saveStageFinalExam = async function(reportId) {
     
     if (st.completedLaps < st.requiredLaps) { alert(`⚠️ يجب إكمال ${st.requiredLaps} لفات قبل الاختبار النهائي`); return; }
     
+    const attemptNumber = st.finalExams.length + 1;
     const finalExams = [...st.finalExams, {
-      attemptNumber: st.finalExams.length + 1,
+      attemptId: `${reportId}-final-${attemptNumber}`,
+      attemptNumber: attemptNumber,
       date: date,
       score: score,
       passed: passed
@@ -2967,9 +2989,8 @@ window.saveStageFinalExam = async function(reportId) {
       });
       
       console.log(`🎉 Stage PASSED for ${reportId} (${score}/100)`);
-      window.closeStageTrackingModal();
       if (typeof window.loadStageQueue === 'function') window.loadStageQueue();
-      alert(`🎉 مبارك! اجتاز الطالب ${extractArabicName(data.studentName)} ${data.stageTitle || 'المرحلة'} بدرجة ${score}/100`);
+      await refreshStageTracking(reportId);
     } else {
       // Failed: add one extra required lap, then final exam can be retaken
       const newRequiredLaps = st.completedLaps + 1;
