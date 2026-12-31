@@ -7426,6 +7426,40 @@ details[open] > summary {
 .teacher-hijri-picker select:nth-child(2) { width: 90px; }
 .teacher-hijri-picker select:last-child { width: 62px; }
 .teacher-reports-content { display: flex; flex-direction: column; gap: 10px; }
+.teacher-leaders-controls, .teacher-leaders-period-extra { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.teacher-leaders-period-extra[hidden] { display: none; }
+.teacher-leaders-hijri-range { display: flex; flex-direction: column; gap: 5px; }
+.teacher-leaders-hijri-range > span { color: #475569; font-size: 11px; font-weight: 700; }
+.teacher-hijri-range-fields { display: grid; grid-template-columns: 46px minmax(100px, 1fr) 62px; gap: 3px; }
+.teacher-hijri-range-fields select { width: 100%; min-width: 0; box-sizing: border-box; border: 1px solid #cbd5e1; border-radius: 6px; padding: 7px 4px; background: #fff; color: #1f2937; font: inherit; font-size: 11px; text-align: center; }
+.teacher-leaders-content { display: flex; flex-direction: column; gap: 10px; }
+.teacher-leaders-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.teacher-leaders-actions .teacher-outline-action { padding: 7px 10px; font-size: 11px; }
+.teacher-leaders-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.teacher-leaders-stat { display: flex; flex-direction: column; align-items: center; padding: 9px 5px; border: 1px solid #d9e4e1; border-radius: 8px; background: #f8fbfa; text-align: center; }
+.teacher-leaders-stat strong { color: #173b35; font-size: 16px; }
+.teacher-leaders-stat span { color: #64748b; font-size: 10px; }
+.teacher-leaders-podium { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 8px; }
+.teacher-leader-card { min-height: 118px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 10px 7px; border: 1px solid #d9e4e1; border-radius: 8px; background: #fff; text-align: center; }
+.teacher-leader-card.is-rank-1 { min-height: 138px; border-color: #d8bd67; background: #fffaf0; }
+.teacher-leader-card.is-rank-2 { border-color: #b8c1c8; background: #f7f9fa; }
+.teacher-leader-card.is-rank-3 { border-color: #d0a17d; background: #fff8f2; }
+.teacher-leader-rank { color: #16806d; font-size: 10px; font-weight: 700; }
+.teacher-leader-card > strong { max-width: 100%; color: #173b35; font-size: 12px; overflow-wrap: anywhere; }
+.teacher-leader-score { color: #16806d; font-size: 15px; font-weight: 800; }
+.teacher-leader-card small { color: #64748b; font-size: 9px; }
+.teacher-leaders-list { display: flex; flex-direction: column; gap: 5px; }
+.teacher-leader-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 48px; padding: 7px 9px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; }
+.teacher-leader-position { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: #effaf6; color: #16806d; font-size: 12px; }
+.teacher-leader-name { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.teacher-leader-name strong { color: #173b35; font-size: 12px; overflow-wrap: anywhere; }
+.teacher-leader-name span { color: #64748b; font-size: 9px; }
+.teacher-leader-total { color: #16806d; font-size: 14px; }
+.teacher-leaders-note { margin: 0; color: #64748b; font-size: 10px; text-align: center; }
+.teacher-leaders-empty { padding: 22px 12px; border: 1px dashed #cbd5e1; border-radius: 8px; background: #f8fafc; text-align: center; }
+.teacher-leaders-empty strong, .teacher-leaders-empty span { display: block; }
+.teacher-leaders-empty strong { color: #173b35; font-size: 13px; }
+.teacher-leaders-empty span { margin-top: 5px; color: #64748b; font-size: 11px; }
 .teacher-daily-summary-header { display: flex; justify-content: flex-end; }
 .teacher-copy-report-btn { padding: 6px 12px; font-size: 11px; font-weight: 700; align-self: auto; }
 .teacher-reports-loading, .teacher-reports-empty { padding: 14px; text-align: center; color: #64748b; font-size: 13px; }
@@ -7449,7 +7483,7 @@ details[open] > summary {
 .teacher-status-pill.is-full-score { background: #eff6ff; color: #1d4ed8; }
 .teacher-status-pill.is-struggling { background: #fef2f2; color: #b91c1c; }
 
-@media (max-width: 640px) { .teacher-assessment-heading, .teacher-assessment-note, .teacher-previous-score { flex-direction: column; } .teacher-date-chip { width: 100%; box-sizing: border-box; } .teacher-assessment-cards, .teacher-assessment-selector-grid, .teacher-course-fields, .teacher-curriculum-grid { grid-template-columns: 1fr; } .teacher-score-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .teacher-score-grid-compact { grid-template-columns: repeat(2, minmax(0, 1fr)); } .teacher-form-footer { grid-template-columns: 1fr 1fr; } .teacher-track-list article { align-items: stretch; flex-direction: column; gap: 8px; } .teacher-track-list article strong { min-width: 0; } .teacher-reports-controls { flex-direction: column; align-items: stretch; } .teacher-daily-summary-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .teacher-assessment-heading, .teacher-assessment-note, .teacher-previous-score { flex-direction: column; } .teacher-date-chip { width: 100%; box-sizing: border-box; } .teacher-assessment-cards, .teacher-assessment-selector-grid, .teacher-course-fields, .teacher-curriculum-grid { grid-template-columns: 1fr; } .teacher-score-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .teacher-score-grid-compact { grid-template-columns: repeat(2, minmax(0, 1fr)); } .teacher-form-footer { grid-template-columns: 1fr 1fr; } .teacher-track-list article { align-items: stretch; flex-direction: column; gap: 8px; } .teacher-track-list article strong { min-width: 0; } .teacher-reports-controls { flex-direction: column; align-items: stretch; } .teacher-daily-summary-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .teacher-leaders-controls, .teacher-leaders-period-extra { grid-template-columns: 1fr 1fr; } .teacher-leaders-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .teacher-leaders-podium { gap: 5px; } .teacher-leader-card { min-height: 108px; padding: 8px 4px; } .teacher-leader-card.is-rank-1 { min-height: 124px; } }
 
 /* Teacher Home Section Styles */
 .teacher-home-container {

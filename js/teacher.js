@@ -8481,6 +8481,7 @@ async function loadTeacherAssessmentsSection(container) {
         <button class="teacher-assessment-card primary" type="button" onclick="window.openNooraniAssessmentPreview()"><span class="card-kicker">الحلقة اليومية</span><strong>تقييم الطلاب</strong><span>اختيار المعلم والطالب وإدخال درجات اليوم</span><span class="card-action">فتح النموذج</span></button>
         <button class="teacher-assessment-card" type="button" onclick="window.openNooraniTracksPreview()"><span class="card-kicker">الإعداد والتنظيم</span><strong>مسارات الطلاب</strong><span>تحديد مسار كل طالب من طلاب القاعدة</span><span class="card-action">إدارة المسارات</span></button>
         <button class="teacher-assessment-card" type="button" onclick="window.openNooraniReportsPreview()"><span class="card-kicker">المتابعة والإحصاء</span><strong>التقارير</strong><span>عرض تقارير الطالب حسب المعلم والحلقة</span><span class="card-action">فتح التقارير</span></button>
+        <button class="teacher-assessment-card" type="button" onclick="window.openNooraniLeadersPreview()"><span class="card-kicker">ترتيب التحصيل</span><strong>الأوائل</strong><span>ترتيب طلاب الحلقة حسب مجموع درجات الفترة</span><span class="card-action">عرض الأوائل</span></button>
       </div>
       <div class="teacher-assessment-note"><strong>مصدر البيانات</strong><span>يتم جلب طلاب المستوى العام «القاعدة النورانية» مباشرة من بيانات الحلقات الثلاث.</span></div>
     </section>`;
@@ -9534,6 +9535,280 @@ function populateReportsDatePickers() {
   monthSelect.value = today.hijriMonth;
   yearSelect.value = today.hijriYear;
 }
+
+let leadersPreviewData = null;
+
+function getHijriMonthEndDay(year, month) {
+  const prefix = `${year}-${String(month).padStart(2, '0')}-`;
+  const endDay = accurateHijriDates
+    .filter(entry => entry.hijri?.startsWith(prefix))
+    .reduce((maximum, entry) => Math.max(maximum, Number(entry.hijriDay || entry.hijri?.slice(-2) || 0)), 0);
+  return endDay || 30;
+}
+
+function buildLeadersHijriRange(prefix, today) {
+  const monthNames = ['محرم', 'صفر', 'ربيع الأول', 'ربيع الآخر', 'جمادى الأولى', 'جمادى الآخرة', 'رجب', 'شعبان', 'رمضان', 'شوال', 'ذو القعدة', 'ذو الحجة'];
+  const days = Array.from({ length: 30 }, (_, index) => index + 1)
+    .map(day => `<option value="${day}" ${day === today.hijriDay ? 'selected' : ''}>${day}</option>`).join('');
+  const months = monthNames
+    .map((name, index) => `<option value="${index + 1}" ${index + 1 === today.hijriMonth ? 'selected' : ''}>${name}</option>`).join('');
+  const years = [today.hijriYear - 2, today.hijriYear - 1, today.hijriYear, today.hijriYear + 1]
+    .map(year => `<option value="${year}" ${year === today.hijriYear ? 'selected' : ''}>${year}</option>`).join('');
+  return `<div class="teacher-leaders-hijri-range"><span>${prefix === 'Start' ? 'من' : 'إلى'}</span><div class="teacher-hijri-range-fields"><select id="leaders${prefix}Day" onchange="window.changeLeadersPeriod()" aria-label="اليوم الهجري">${days}</select><select id="leaders${prefix}Month" onchange="window.changeLeadersPeriod()" aria-label="الشهر الهجري">${months}</select><select id="leaders${prefix}Year" onchange="window.changeLeadersPeriod()" aria-label="السنة الهجرية">${years}</select></div></div>`;
+}
+
+function getLeadersPeriodRange(mode) {
+  const today = new Date();
+  today.setHours(12, 0, 0, 0);
+  const todayHijri = gregorianToHijri(today);
+  const todayId = todayHijri.formatted;
+
+  if (mode === 'today') return { startId: todayId, endId: todayId, label: 'اليوم' };
+
+  if (mode === 'week') {
+    const sundayIndex = today.getDay();
+    const start = new Date(today);
+    start.setDate(today.getDate() - sundayIndex);
+    const end = new Date(start);
+    end.setDate(start.getDate() + 6);
+    return {
+      startId: gregorianToHijri(start).formatted,
+      endId: gregorianToHijri(end).formatted,
+      label: 'الأسبوع الحالي'
+    };
+  }
+
+  if (mode === 'month') {
+    const month = todayHijri.month;
+    const year = todayHijri.year;
+    const endDay = getHijriMonthEndDay(year, month);
+    const monthName = ['محرم', 'صفر', 'ربيع الأول', 'ربيع الآخر', 'جمادى الأولى', 'جمادى الآخرة', 'رجب', 'شعبان', 'رمضان', 'شوال', 'ذو القعدة', 'ذو الحجة'][month - 1];
+    return {
+      startId: `${year}-${String(month).padStart(2, '0')}-01`,
+      endId: `${year}-${String(month).padStart(2, '0')}-${String(endDay).padStart(2, '0')}`,
+      label: `${monthName} ${year}`
+    };
+  }
+
+  if (mode === 'selectedMonth') {
+    const year = Number(document.getElementById('leadersMonthYear')?.value || todayHijri.year);
+    const month = Number(document.getElementById('leadersMonthSelect')?.value || todayHijri.month);
+    const endDay = getHijriMonthEndDay(year, month);
+    const monthName = ['محرم', 'صفر', 'ربيع الأول', 'ربيع الآخر', 'جمادى الأولى', 'جمادى الآخرة', 'رجب', 'شعبان', 'رمضان', 'شوال', 'ذو القعدة', 'ذو الحجة'][month - 1];
+    return {
+      startId: `${year}-${String(month).padStart(2, '0')}-01`,
+      endId: `${year}-${String(month).padStart(2, '0')}-${String(endDay).padStart(2, '0')}`,
+      label: `${monthName} ${year}`
+    };
+  }
+
+  const startDay = Number(document.getElementById('leadersStartDay')?.value);
+  const startMonth = Number(document.getElementById('leadersStartMonth')?.value);
+  const startYear = Number(document.getElementById('leadersStartYear')?.value);
+  const endDay = Number(document.getElementById('leadersEndDay')?.value);
+  const endMonth = Number(document.getElementById('leadersEndMonth')?.value);
+  const endYear = Number(document.getElementById('leadersEndYear')?.value);
+  if (!startDay || !startMonth || !startYear || !endDay || !endMonth || !endYear) return null;
+  const startId = `${startYear}-${String(startMonth).padStart(2, '0')}-${String(startDay).padStart(2, '0')}`;
+  const endId = `${endYear}-${String(endMonth).padStart(2, '0')}-${String(endDay).padStart(2, '0')}`;
+  if (endId < startId) return { invalid: true };
+  return {
+    startId,
+    endId,
+    label: `${formatHijriDateForReport(startId).formatted} - ${formatHijriDateForReport(endId).formatted}`
+  };
+}
+
+function assignCompetitionRanks(entries) {
+  let previousScore = null;
+  let previousRank = 0;
+  return entries.map((entry, index) => {
+    const rank = previousScore !== null && entry.totalScore === previousScore ? previousRank : index + 1;
+    previousScore = entry.totalScore;
+    previousRank = rank;
+    return { ...entry, rank };
+  });
+}
+
+async function loadNooraniLeaders(teacherId) {
+  const content = document.getElementById('leadersPreviewContent');
+  if (!content) return;
+  const mode = document.getElementById('leadersPeriodMode')?.value || 'today';
+  const period = getLeadersPeriodRange(mode);
+  if (!period) {
+    content.innerHTML = '<p class="teacher-reports-empty">اختر تاريخ البداية وتاريخ النهاية.</p>';
+    return;
+  }
+  if (period.invalid) {
+    content.innerHTML = '<p class="teacher-reports-empty">تاريخ البداية يجب ألا يكون بعد تاريخ النهاية.</p>';
+    return;
+  }
+
+  content.innerHTML = '<p class="teacher-reports-loading">جاري حساب الأوائل...</p>';
+  try {
+    const students = await getNooraniStudents(teacherId);
+    if (!students.length) {
+      content.innerHTML = '<p class="teacher-reports-empty">لا يوجد طلاب قاعدة في هذه الحلقة.</p>';
+      return;
+    }
+
+    const studentResults = await Promise.all(students.map(async student => {
+      const reportsRef = collection(db, 'studentProgress', student.id, 'dailyReports');
+      let snapshot;
+      try {
+        snapshot = await getDocs(query(
+          reportsRef,
+          where('__name__', '>=', period.startId),
+          where('__name__', '<=', period.endId)
+        ));
+      } catch (error) {
+        console.warn('Scoped leaders query unavailable; loading student reports:', error);
+        snapshot = await getDocs(reportsRef);
+      }
+      const reports = snapshot.docs
+        .map(reportDoc => ({ id: reportDoc.id, ...reportDoc.data() }))
+        .filter(report => report.id >= period.startId && report.id <= period.endId)
+        .filter(report => report.status !== 'absent' && Number.isFinite(report.totalScore) && report.curriculum);
+
+      const totalScore = reports.reduce((sum, report) => sum + Number(report.totalScore || 0), 0);
+      const evaluationDays = reports.length;
+      const average = evaluationDays ? totalScore / evaluationDays : 0;
+      return { student, totalScore, evaluationDays, average, reports };
+    }));
+
+    const ranked = assignCompetitionRanks(studentResults
+      .filter(entry => entry.evaluationDays > 0)
+      .sort((a, b) => b.totalScore - a.totalScore || b.average - a.average || b.evaluationDays - a.evaluationDays || (a.student.name || '').localeCompare(b.student.name || '', 'ar')));
+
+    const evaluatedCount = ranked.length;
+    const totalEvaluations = ranked.reduce((sum, entry) => sum + entry.evaluationDays, 0);
+    const averagePercentage = evaluatedCount ? ranked.reduce((sum, entry) => {
+      const maxScore = entry.reports.reduce((total, report) => total + Number(report.maxTotalScore || 30), 0);
+      return sum + (maxScore ? entry.totalScore / maxScore : 0);
+    }, 0) / evaluatedCount * 100 : 0;
+
+    leadersPreviewData = { teacherId, period, ranked, evaluatedCount, totalEvaluations, averagePercentage };
+
+    if (!ranked.length) {
+      content.innerHTML = '<div class="teacher-leaders-empty"><strong>لا توجد تقييمات في هذه الفترة</strong><span>اختر فترة أخرى أو أضف تقييمات للطلاب.</span></div>';
+      return;
+    }
+
+    const topThree = ranked.slice(0, 3);
+    const remainder = ranked.slice(3);
+    content.innerHTML = `
+      <div class="teacher-leaders-actions">
+        <button type="button" class="teacher-outline-action" onclick="window.copyLeadersReport()">نسخ النتائج</button>
+        <button type="button" class="teacher-outline-action" onclick="window.downloadLeadersPdf()">تصدير PDF</button>
+      </div>
+      <div class="teacher-leaders-stats">
+        <div class="teacher-leaders-stat"><strong>${evaluatedCount}</strong><span>طلاب تم تقييمهم</span></div>
+        <div class="teacher-leaders-stat"><strong>${totalEvaluations}</strong><span>إجمالي التقييمات</span></div>
+        <div class="teacher-leaders-stat"><strong>${Math.round(averagePercentage)}%</strong><span>متوسط نسبة الحلقة</span></div>
+        <div class="teacher-leaders-stat"><strong>${ranked[0].totalScore}</strong><span>أعلى مجموع</span></div>
+      </div>
+      <div class="teacher-leaders-podium">${topThree.map(entry => {
+        const position = entry.rank === 1 ? 'الأول' : entry.rank === 2 ? 'الثاني' : 'الثالث';
+        return `<article class="teacher-leader-card is-rank-${entry.rank}"><span class="teacher-leader-rank">${position}</span><strong>${escapeTeacherMarkup(entry.student.name || entry.student.id)}</strong><div class="teacher-leader-score">${entry.totalScore} نقطة</div><small>${entry.evaluationDays} تقييم · متوسط ${entry.average.toFixed(1)}</small></article>`;
+      }).join('')}</div>
+      ${remainder.length ? `<div class="teacher-leaders-list">${remainder.map(entry => `<div class="teacher-leader-row"><strong class="teacher-leader-position">${entry.rank}</strong><div class="teacher-leader-name"><strong>${escapeTeacherMarkup(entry.student.name || entry.student.id)}</strong><span>متوسط ${entry.average.toFixed(1)} درجة</span></div><strong class="teacher-leader-total">${entry.totalScore}</strong></div>`).join('')}</div>` : ''}
+    `;
+  } catch (error) {
+    console.error('Unable to calculate Noorani leaders:', error);
+    content.innerHTML = '<p class="teacher-reports-empty">تعذر حساب الأوائل حاليًا. حاول مرة أخرى.</p>';
+  }
+}
+
+function buildLeadersReportText() {
+  if (!leadersPreviewData) return '';
+  const teacherName = nooraniTeachers.find(teacher => teacher.id === leadersPreviewData.teacherId)?.name || leadersPreviewData.teacherId;
+  const lines = [`الأوائل – حلقة ${teacherName}`, `الفترة: ${leadersPreviewData.period.label}`, `التاريخ: ${leadersPreviewData.period.startId} إلى ${leadersPreviewData.period.endId}`, ''];
+  leadersPreviewData.ranked.forEach(entry => {
+    const position = entry.rank === 1 ? 'الأول' : entry.rank === 2 ? 'الثاني' : entry.rank === 3 ? 'الثالث' : `${entry.rank}.`;
+    lines.push(`${position}: ${entry.student.name || entry.student.id} - ${entry.totalScore} نقطة`);
+  });
+  return lines.join('\n');
+}
+
+window.copyLeadersReport = async function() {
+  const text = buildLeadersReportText();
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (error) {
+    console.error('Unable to copy leaders report:', error);
+  }
+};
+
+window.downloadLeadersPdf = async function() {
+  if (!leadersPreviewData || !window.html2canvas || !window.jspdf?.jsPDF) {
+    alert('مكتبات إنشاء PDF غير متاحة حاليًا.');
+    return;
+  }
+  const teacherName = nooraniTeachers.find(teacher => teacher.id === leadersPreviewData.teacherId)?.name || leadersPreviewData.teacherId;
+  const container = document.createElement('div');
+  container.style.cssText = 'position:absolute;left:-10000px;top:0;width:1000px;padding:36px;background:#fff;color:#173b35;font-family:Tahoma,Arial,sans-serif;direction:rtl;text-align:right;';
+  const rows = leadersPreviewData.ranked.map(entry => `<tr><td style="padding:9px;border-bottom:1px solid #dde7e4;text-align:center">${entry.rank}</td><td style="padding:9px;border-bottom:1px solid #dde7e4">${escapeTeacherMarkup(entry.student.name || entry.student.id)}</td><td style="padding:9px;border-bottom:1px solid #dde7e4;text-align:center;font-weight:bold">${entry.totalScore}</td><td style="padding:9px;border-bottom:1px solid #dde7e4;text-align:center">${entry.evaluationDays}</td><td style="padding:9px;border-bottom:1px solid #dde7e4;text-align:center">${entry.average.toFixed(1)}</td></tr>`).join('');
+  container.innerHTML = `<div style="text-align:center;margin-bottom:24px"><h1 style="margin:0 0 8px">الأوائل – حلقة ${teacherName}</h1><p style="margin:0;color:#64748b">الفترة: ${escapeTeacherMarkup(leadersPreviewData.period.label)} (${leadersPreviewData.period.startId} إلى ${leadersPreviewData.period.endId})</p></div><table style="width:100%;border-collapse:collapse"><thead><tr><th style="background:#effaf6;padding:10px">المركز</th><th style="background:#effaf6;padding:10px">الطالب</th><th style="background:#effaf6;padding:10px">المجموع</th><th style="background:#effaf6;padding:10px">عدد التقييمات</th><th style="background:#effaf6;padding:10px">المتوسط اليومي</th></tr></thead><tbody>${rows}</tbody></table><p style="margin-top:18px;color:#64748b;font-size:12px">تاريخ الإصدار: ${new Date().toLocaleDateString('ar-SA-u-ca-gregory')}</p>`;
+  document.body.appendChild(container);
+  try {
+    const canvas = await window.html2canvas(container, { scale: 2, backgroundColor: '#ffffff', useCORS: true, logging: false });
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const width = 210;
+    const height = (canvas.height * width) / canvas.width;
+    pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, width, height);
+    pdf.save(`الأوائل_${leadersPreviewData.teacherId}_${leadersPreviewData.period.startId}_${leadersPreviewData.period.endId}.pdf`);
+  } finally {
+    container.remove();
+  }
+};
+
+window.openNooraniLeadersPreview = function() {
+  const container = document.getElementById('teacherMainContent');
+  if (!container) return;
+  if (!hasNooraniAssessmentAccess()) { loadTeacherAssessmentsSection(container); return; }
+  const today = getCurrentHijriDate();
+  const monthOptions = ['محرم', 'صفر', 'ربيع الأول', 'ربيع الآخر', 'جمادى الأولى', 'جمادى الآخرة', 'رجب', 'شعبان', 'رمضان', 'شوال', 'ذو القعدة', 'ذو الحجة']
+    .map((name, index) => `<option value="${index + 1}" ${index + 1 === today.hijriMonth ? 'selected' : ''}>${name}</option>`).join('');
+  const yearOptions = [today.hijriYear - 2, today.hijriYear - 1, today.hijriYear, today.hijriYear + 1]
+    .map(year => `<option value="${year}" ${year === today.hijriYear ? 'selected' : ''}>${year}</option>`).join('');
+  container.innerHTML = `
+    <section class="teacher-assessment-screen" aria-labelledby="leadersPreviewTitle">
+      <button class="teacher-inline-back" type="button" onclick="window.switchTeacherSection('assessments')">العودة إلى التقييم</button>
+      <div class="teacher-assessment-heading compact"><div><p class="teacher-eyebrow">ترتيب التحصيل</p><h2 id="leadersPreviewTitle">الأوائل</h2><p>ترتيب طلاب الحلقة حسب مجموع درجات التقييمات المسجلة للفترة.</p></div></div>
+      <div class="teacher-leaders-controls">
+        <label class="teacher-inline-field"><span>المعلم</span><select id="leadersTeacherSelect" onchange="window.changeLeadersTeacher(this.value)">${teacherOptions()}</select></label>
+        <label class="teacher-inline-field"><span>الفترة</span><select id="leadersPeriodMode" onchange="window.changeLeadersPeriod()"><option value="today">اليوم</option><option value="week">الأسبوع الحالي</option><option value="month">الشهر الحالي</option><option value="selectedMonth">شهر محدد</option><option value="custom">فترة مخصصة</option></select></label>
+      </div>
+      <div id="leadersSelectedMonthControls" class="teacher-leaders-period-extra" hidden>
+        <label class="teacher-inline-field"><span>الشهر الهجري</span><select id="leadersMonthSelect" onchange="window.changeLeadersPeriod()">${monthOptions}</select></label>
+        <label class="teacher-inline-field"><span>السنة الهجرية</span><select id="leadersMonthYear" onchange="window.changeLeadersPeriod()">${yearOptions}</select></label>
+      </div>
+      <div id="leadersCustomControls" class="teacher-leaders-period-extra" hidden>
+        ${buildLeadersHijriRange('Start', today)}
+        ${buildLeadersHijriRange('End', today)}
+      </div>
+      <div id="leadersPreviewContent" class="teacher-leaders-content"></div>
+    </section>`;
+  window.changeLeadersTeacher(getDefaultNooraniTeacherId());
+};
+
+window.changeLeadersPeriod = function() {
+  const mode = document.getElementById('leadersPeriodMode')?.value;
+  const selectedMonth = document.getElementById('leadersSelectedMonthControls');
+  const custom = document.getElementById('leadersCustomControls');
+  if (selectedMonth) selectedMonth.hidden = mode !== 'selectedMonth';
+  if (custom) custom.hidden = mode !== 'custom';
+  const teacherId = document.getElementById('leadersTeacherSelect')?.value;
+  if (teacherId) loadNooraniLeaders(teacherId);
+};
+
+window.changeLeadersTeacher = function(teacherId) {
+  const select = document.getElementById('leadersTeacherSelect');
+  if (select) select.value = teacherId;
+  window.changeLeadersPeriod();
+};
 
 window.openNooraniReportsPreview = function() {
   const container = document.getElementById('teacherMainContent');
